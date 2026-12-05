@@ -1,0 +1,874 @@
+/* ==========================================================================
+   Monochrome theme
+
+   Drawn over site.css, which is unchanged, so every behaviour of the site
+   stays as it is. What changes is the look:
+
+     - One typeface, DM Sans (assets/fonts), for everything, in two weights:
+       400 for text and 500 for names, titles and headings. Nothing asks for
+       a weight or an italic the font files do not have, so the browser
+       never fakes one. OpenDyslexic still takes over everywhere when the
+       dyslexia-friendly font is on.
+     - Black, white and greys only; the greys are tuned to keep text at 4.5:1
+       or better in both themes.
+     - Pills and circles instead of square buttons, softly rounded cards,
+       no hard offset shadows; a soft shadow only under things that float.
+     - The navigation stays in the bar at the top, as before: the section
+       links slide in once the intro's section buttons scroll away, now as
+       pills, with the section being read filled in ink.
+   ========================================================================== */
+
+/* ---------- Font ---------- */
+
+@font-face {
+    font-family: 'DM Sans';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('fonts/dm-sans-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'DM Sans';
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url('fonts/dm-sans-latin-400-italic.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'DM Sans';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('fonts/dm-sans-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'DM Sans';
+    font-style: italic;
+    font-weight: 500;
+    font-display: swap;
+    src: url('fonts/dm-sans-latin-500-italic.woff2') format('woff2');
+}
+
+/* ---------- Tokens ---------- */
+
+:root {
+    --sans: 'DM Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --serif: var(--sans);
+    --mono: var(--sans);
+
+    /* Light: near-white paper, near-black ink. Graphite 7.2:1, field 4.6:1. */
+    --paper: #fafafa;
+    --wash: #efefef;               /* buttons, chips, cards at rest */
+    --wash-2: #e5e5e5;             /* ...on hover */
+    --ink: #111111;
+    --graphite: #555555;
+    --rule: #e3e3e3;
+    --rule-strong: #c9c9c9;        /* the timeline and its branches */
+    --field: #737373;
+    --name-dim: #8a8a8a;           /* the surname in the intro: large text, 3.3:1 */
+    --header-bg: rgba(250, 250, 250, 0.94);
+    --count-on-ink: #bdbdbd;
+
+    /* Under things that float: menus and the skills panel. */
+    --float-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.1);
+
+    --pill: 999px;
+    --card-r: 24px;
+    --tile-r: 16px;
+
+    /* DM Sans reads larger than Crimson Text at the same size, so the
+       reading sizes come down a step: 16, 17.4, 19 (from 18, 20, 22). */
+    --text-read: clamp(1rem, 0.96rem + 0.17vw, 1.1875rem);
+    --text-lede: clamp(1.1875rem, 1.05rem + 0.45vw, 1.625rem);
+}
+
+:root[data-theme='dark'] {
+    /* Dark: near-black paper. Graphite 8.6:1, field 4.7:1. */
+    --paper: #0a0a0a;
+    --wash: #181818;
+    --wash-2: #222222;
+    --ink: #f2f2f2;
+    --graphite: #a8a8a8;
+    --rule: #262626;
+    --rule-strong: #3d3d3d;
+    --field: #7d7d7d;
+    --name-dim: #6f6f6f;
+    --header-bg: rgba(10, 10, 10, 0.94);
+    --count-on-ink: #5c5c5c;
+
+    /* A hairline edge, since a shadow barely shows on black. */
+    --float-shadow: 0 12px 32px rgba(0, 0, 0, 0.7), 0 0 0 1px #363636;
+}
+
+/* ---------- Type ---------- */
+
+body {
+    font-family: var(--sans);
+}
+
+h1,
+h2,
+h3,
+h4 {
+    font-weight: 500;
+    letter-spacing: -0.02em;
+}
+
+/* Big headings in normal case, drawn tight: the name, section titles, a
+   project's title, the headings in a case study. */
+.hero-name,
+.brand,
+.section-title,
+.detail-title,
+.prose h2 {
+    letter-spacing: -0.035em;
+    text-transform: none;
+}
+
+.hero-name {
+    font-weight: 500;
+    letter-spacing: -0.05em;
+    line-height: 0.95;
+}
+
+.hero-name-last {
+    color: var(--name-dim);
+}
+
+.brand {
+    font-weight: 500;
+    font-size: 1.25rem;
+    letter-spacing: -0.02em;
+}
+
+.hero-summary {
+    letter-spacing: -0.01em;
+}
+
+/* Everything that asked for 600 (a weight DM Sans is not loaded in) takes
+   500, the same weight as every other title. */
+h4,
+.result-title,
+.pager-title {
+    font-weight: 500;
+}
+
+/* The summaries and subtitles that were italic in the serif stand upright,
+   set apart by colour instead; the captions under pictures in a project
+   do the same. Emphasis inside running text keeps its italic. */
+.role-summary,
+.detail-subtitle,
+.post-figure figcaption,
+.pager-sub,
+.prose p > em:only-child {
+    font-style: normal;
+}
+
+.prose p > em:only-child {
+    color: var(--graphite);
+}
+
+/* The font button shows "Aa" in the site's own face, like every other
+   control. */
+#font-toggle {
+    font-family: var(--sans);
+    font-size: 0.9375rem;
+    font-weight: 500;
+}
+
+/* Labels that were small capitals stay quiet in sentence case. */
+.row-dock-label,
+.skill-results-label {
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: 500;
+}
+
+/* The dyslexia-friendly font keeps its own settings. */
+:root[data-font='dyslexic'] :is(h1, h2, h3, h4, .brand, .pager-title, .hero-name, .section-title, .detail-title) {
+    letter-spacing: 0;
+}
+
+/* ---------- Focus ---------- */
+
+:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+    border-radius: 6px;
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+    min-height: 3rem;
+    padding: 0.75rem 1.5rem;
+    border: 1px solid transparent;
+    border-radius: var(--pill);
+    background: var(--wash);
+    color: var(--ink);
+    transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.btn:hover {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.btn:active {
+    transform: scale(0.97);
+}
+
+.btn-primary {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.btn-primary:hover {
+    background: var(--graphite);
+    color: var(--paper);
+}
+
+.btn:focus-visible {
+    border-radius: var(--pill);
+}
+
+.skip-link {
+    border-radius: var(--pill);
+}
+
+.notice {
+    border-color: var(--rule);
+    border-radius: var(--tile-r);
+}
+
+/* Round buttons: theme, font, menu on phones, the rows' arrows. */
+.pref-button,
+.hscroll-step {
+    border: 0;
+    border-radius: 50%;
+    background: var(--wash);
+    transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.pref-button:hover,
+.hscroll-step:hover {
+    border-color: transparent;
+    box-shadow: none;
+    background: var(--wash-2);
+}
+
+.pref-button:focus-visible,
+.hscroll-step:focus-visible {
+    border-radius: 50%;
+}
+
+#font-toggle[aria-pressed='true'],
+.hscroll-step:active:not([aria-disabled='true']) {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.hscroll-step[aria-disabled='true'] {
+    border: 0;
+    background: transparent;
+    color: var(--field);
+    box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.nav-toggle {
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--wash);
+}
+
+.nav-toggle:focus-visible {
+    border-radius: var(--pill);
+}
+
+/* ---------- Header ---------- */
+
+.site-header {
+    border-bottom: 1px solid var(--rule);
+}
+
+.read-progress {
+    bottom: 0;
+    border-radius: 0 2px 2px 0;
+}
+
+/* Phones and tablets: the section links fold into a rounded menu under the
+   header, as before. */
+@media (max-width: 56rem) {
+    .js .nav-list {
+        top: calc(100% + 0.5rem);
+        right: var(--gutter);
+        left: var(--gutter);
+        padding: 0.5rem;
+        border: 1px solid var(--rule);
+        border-radius: var(--card-r);
+        background: var(--paper);
+        box-shadow: var(--float-shadow);
+    }
+
+    .js .nav-list a {
+        padding: 0.75rem 1.1rem;
+        border-radius: var(--pill);
+        text-decoration: none;
+        text-shadow: none;
+    }
+
+    .js .nav-list a:hover {
+        background: var(--wash);
+    }
+
+    .js .nav-list a[aria-current] {
+        background: var(--ink);
+        color: var(--paper);
+        text-decoration: none;
+        text-shadow: none;
+    }
+}
+
+/* ---------- The top bar on laptops and wider ---------- */
+
+/* The section links sit in the bar as pills (site.css still slides them in
+   once the intro's buttons have scrolled away); the section being read is
+   filled in ink. */
+@media (min-width: 56.0625rem) {
+    .site-header-inner {
+        column-gap: 1rem;
+    }
+
+    .nav-list {
+        column-gap: 0.25rem;
+    }
+
+    .nav-list a {
+        padding: 0.5rem 1rem;
+        border-radius: var(--pill);
+        color: var(--graphite);
+        text-decoration: none;
+        text-shadow: none;
+        transition: background-color 0.18s ease, color 0.18s ease;
+    }
+
+    .nav-list a:hover {
+        background: var(--wash);
+        color: var(--ink);
+        text-decoration: none;
+    }
+
+    .nav-list a[aria-current] {
+        background: var(--ink);
+        color: var(--paper);
+        text-decoration: none;
+        text-shadow: none;
+    }
+
+    .nav-list a:focus-visible {
+        border-radius: var(--pill);
+    }
+
+    .prefs {
+        gap: 0.375rem;
+    }
+
+    .pref-button {
+        width: 2.5rem;
+        height: 2.5rem;
+    }
+}
+
+/* ---------- Intro ---------- */
+
+.hero-roles {
+    letter-spacing: -0.005em;
+}
+
+.hero-tabs .btn {
+    min-height: 2.875rem;
+}
+
+/* ---------- Sections ---------- */
+
+.section {
+    border-top: 0;
+}
+
+/* Filters and sort: pills; the sort is a segmented control. */
+.filter,
+.sort-option {
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--wash);
+    transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.filter:hover,
+.sort-option:hover {
+    border-color: transparent;
+    box-shadow: none;
+    background: var(--wash-2);
+}
+
+.filter[aria-pressed='true'],
+.sort-option[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.filter:focus-visible,
+.sort-option:focus-visible {
+    border-radius: var(--pill);
+}
+
+.sort-options {
+    gap: 0.125rem;
+    padding: 0.25rem;
+    border-radius: var(--pill);
+    background: var(--wash);
+}
+
+.sort-option {
+    background: transparent;
+}
+
+.sort-option + .sort-option {
+    margin-left: 0;
+}
+
+/* Lists of posts. */
+.entries {
+    border-top: 0;
+}
+
+.entry {
+    border-bottom-color: var(--rule);
+}
+
+/* ---------- Projects: rounded tiles ---------- */
+
+.project-grid > .entry {
+    border: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+    transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.project-grid > .entry:hover {
+    border-color: transparent;
+    box-shadow: none;
+    background: var(--wash-2);
+    transform: translateY(-2px);
+}
+
+.project-grid .entry-date {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.project-grid .entry-title a:focus-visible::after {
+    border-radius: var(--card-r);
+    outline-offset: -2px;
+}
+
+.entry-title a:focus-visible::after {
+    border-radius: var(--tile-r);
+}
+
+/* ---------- Experience ---------- */
+
+/* On laptops Experience is sized to fit the window (site.css). DM Sans sets
+   larger than the old faces, so its type comes down a tenth to keep the
+   tallest role on screen, with room to spare, from 1280x720 up. */
+@media (min-width: 56.0625rem) {
+    #experience {
+        --exp-f: calc(var(--f) * 0.9);
+    }
+}
+
+/* The Internships dropdown: one pill, its count in a round badge. */
+.track-toggle {
+    align-items: center;
+    gap: 0.125rem;
+    min-height: 2.75rem;
+    padding: 0.3rem;
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--wash);
+    box-shadow: none;
+    font-family: var(--sans);
+}
+
+.track-toggle:hover {
+    transform: none;
+    box-shadow: none;
+    background: var(--wash-2);
+}
+
+.track-toggle[aria-expanded='true'] {
+    transform: none;
+    box-shadow: none;
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.track-toggle:focus-visible {
+    border-radius: var(--pill);
+}
+
+.track-toggle-count {
+    width: 2.125rem;
+    min-width: 0;
+    height: 2.125rem;
+    padding: 0;
+    border-right: 0;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.track-toggle[aria-expanded='true'] .track-toggle-count {
+    background: var(--paper);
+    color: var(--ink);
+}
+
+.track-toggle-label {
+    padding-inline: 0.75rem 0.25rem;
+}
+
+.track-toggle-icon {
+    padding-inline: 0.4rem 0.6rem;
+    border-left: 0;
+}
+
+.track-end-rule {
+    border-top-color: var(--rule);
+}
+
+/* The arrows' copy that follows a long row: a floating pill. */
+.row-dock-inner {
+    gap: 0.25rem;
+    padding: 0.3rem;
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--paper);
+    box-shadow: var(--float-shadow);
+}
+
+.row-dock-label {
+    padding-inline: 0.75rem 0.4rem;
+    font-size: var(--text-small);
+}
+
+.hscroll-view:focus-visible {
+    border-radius: var(--tile-r);
+}
+
+/* The timeline: a 2px rounded track; each role's node a round knob on it;
+   the branch from each node and the points' branches 2px, with a rounded
+   corner where the line turns into the last point. */
+.hscroll .roles {
+    --node: 12px;
+    --spine-x: 5px;
+}
+
+.hscroll .role-dates::before {
+    bottom: calc((2px - var(--node)) / 2);
+    border-radius: 50%;
+}
+
+.hscroll .role-dates::after {
+    height: 2px;
+    border-radius: 2px;
+    background: var(--rule-strong);
+}
+
+@media screen {
+    .hscroll .points li::before {
+        height: 2px;
+        border-bottom-width: 2px;
+        border-bottom-color: var(--rule-strong);
+        border-radius: 0 2px 2px 0;
+    }
+
+    .hscroll .points li:last-child::before {
+        height: calc(var(--rise) + 2px);
+        border-left-width: 2px;
+        border-left-color: var(--rule-strong);
+        border-radius: 0 2px 2px 10px;
+    }
+
+    .track-internships .points li::before {
+        border: 0;
+        background: repeating-linear-gradient(to right, var(--rule-strong) 0 2px, transparent 2px 6px) left bottom / 100% 2px no-repeat;
+    }
+
+    .track-internships .points li:last-child::before {
+        border: 0;
+        border-radius: 0;
+        background:
+            repeating-linear-gradient(to top, var(--rule-strong) 0 2px, transparent 2px 6px) left bottom / 2px 100% no-repeat,
+            repeating-linear-gradient(to right, var(--rule-strong) 0 2px, transparent 2px 6px) left bottom / 100% 2px no-repeat;
+    }
+}
+
+.track-internships .role-dates::after {
+    background: repeating-linear-gradient(to right, var(--rule-strong) 0 2px, transparent 2px 6px);
+}
+
+/* ---------- Skills ---------- */
+
+.skill-group + .skill-group {
+    border-top: 0;
+}
+
+.chips > li {
+    border-color: var(--rule);
+    border-radius: var(--pill);
+}
+
+.chips > li.has-button {
+    border-radius: 0;
+}
+
+.chip-button {
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--wash);
+    transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.chip-button:hover {
+    border-color: transparent;
+    box-shadow: none;
+    background: var(--wash-2);
+}
+
+.chip-button:active {
+    transform: scale(0.97);
+}
+
+.chip-button[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.chip-button:focus-visible {
+    border-radius: var(--pill);
+}
+
+/* The results panel: a rounded card with a soft shadow; its point under the
+   pressed skill in the card's own edge colour. */
+.skill-results,
+.skill-results-ghost {
+    border-color: var(--rule);
+    border-radius: var(--card-r);
+    background: var(--paper);
+    box-shadow: var(--float-shadow);
+}
+
+.skill-results::before,
+.skill-results-ghost::before {
+    border-top-color: var(--rule);
+    border-left-color: var(--rule);
+    border-top-left-radius: 3px;
+}
+
+.skill-results-head {
+    border-bottom-color: var(--rule);
+}
+
+/* Counts beside the group labels: round badges. */
+.skill-results-label .count {
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--wash);
+    font-family: var(--sans);
+}
+
+.skill-results-close {
+    min-height: 2.5rem;
+    padding: 0.4rem 1rem;
+}
+
+.result-card {
+    border: 0;
+    border-radius: var(--tile-r);
+    background: var(--wash);
+    transition: background-color 0.18s ease;
+}
+
+.result-card:hover {
+    border-color: transparent;
+    box-shadow: none;
+    background: var(--wash-2);
+}
+
+.result-card:focus-visible {
+    border-radius: var(--tile-r);
+}
+
+/* ---------- Education ---------- */
+
+.school {
+    padding: 1.25rem 1.5rem 1.5rem;
+    border-top: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+}
+
+/* ---------- Contact ---------- */
+
+.contact-list {
+    gap: 0.5rem;
+    border-top: 0;
+}
+
+.contact-list > div {
+    padding: 1.1rem 1.5rem;
+    border-bottom: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+}
+
+.contact-form {
+    padding: 1.5rem;
+    border-top: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+}
+
+.field input,
+.field textarea {
+    border: 1px solid var(--rule);
+    border-radius: var(--tile-r);
+    background: var(--paper);
+}
+
+.field input {
+    border-radius: var(--pill);
+    padding-inline: 1.1rem;
+}
+
+.field input:focus,
+.field textarea:focus {
+    border-radius: var(--tile-r);
+}
+
+.field input:focus {
+    border-radius: var(--pill);
+}
+
+/* ---------- A project or post ---------- */
+
+.back-link {
+    padding: 0.5rem 1.1rem;
+    border-radius: var(--pill);
+    background: var(--wash);
+}
+
+.back-link:hover {
+    background: var(--wash-2);
+    text-decoration: none;
+}
+
+.back-link:focus-visible {
+    border-radius: var(--pill);
+}
+
+.detail-facts {
+    border-block: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+}
+
+.post-figure img {
+    border-color: var(--rule);
+    border-radius: var(--tile-r);
+}
+
+.pager a {
+    border: 0;
+    border-radius: var(--card-r);
+    background: var(--wash);
+    transition: background-color 0.18s ease;
+}
+
+.pager a:hover,
+.pager a:focus-visible {
+    background: var(--wash-2);
+}
+
+.pager a:focus-visible {
+    border-radius: var(--card-r);
+}
+
+/* Code in a case study. */
+.prose pre {
+    border-radius: var(--tile-r);
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+    .btn,
+    .chip-button,
+    .project-grid > .entry,
+    .nav-list a {
+        transition: none;
+    }
+
+    .btn:active,
+    .chip-button:active,
+    .project-grid > .entry:hover {
+        transform: none;
+    }
+}
+
+/* ---------- More contrast ---------- */
+
+@media (prefers-contrast: more) {
+    :root,
+    :root[data-theme='light'] {
+        --graphite: #2b2b2b;
+        --rule: #767676;
+        --rule-strong: #555555;
+        --field: #000000;
+        --name-dim: #555555;
+        --wash: #e6e6e6;
+    }
+
+    :root[data-theme='dark'] {
+        --paper: #000000;
+        --ink: #ffffff;
+        --graphite: #dcdcdc;
+        --rule: #8a8a8a;
+        --rule-strong: #b0b0b0;
+        --field: #ffffff;
+        --name-dim: #b0b0b0;
+        --wash: #1f1f1f;
+    }
+}
+
+/* ---------- Print: paper stays plain ---------- */
+
+@media print {
+    .track-internships::before,
+    .track-toggle {
+        font-weight: 500;
+    }
+
+    .project-grid > .entry,
+    .school,
+    .contact-list > div,
+    .contact-form,
+    .detail-facts,
+    .pager a {
+        border-radius: 0;
+        background: none;
+    }
+}

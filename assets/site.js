@@ -1,0 +1,1806 @@
+/*
+ * Page behaviour: project list and filters, the single project / post view,
+ * the small-screen menu, the contact form and optional blog likes.
+ *
+ * No dependencies. Projects and posts come from content/site-content.js,
+ * which scripts/build.js generates from the Markdown files in content/.
+ */
+(function () {
+    'use strict';
+
+    // ---------- Settings ----------
+
+    // Blog likes are optional and off by default. To turn them on, create a
+    // Firebase project with a Realtime Database, paste its web config object
+    // here (Firebase console > Project settings > Your apps) and deploy.
+    // While this is null no like button is shown and nothing loads from Firebase.
+    const FIREBASE_CONFIG = null;
+    // Optional: a reCAPTCHA v3 site key, to protect the database with App Check.
+    const RECAPTCHA_V3_SITE_KEY = '';
+    const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+    const NETWORK_TIMEOUT_MS = 8000;
+
+    // ---------- Content ----------
+
+    const content = window.SITE_CONTENT || null;
+    const projects = content && Array.isArray(content.projects) ? content.projects : [];
+    const posts = content && Array.isArray(content.posts) ? content.posts : [];
+    const LISTS = { project: projects, post: posts };
+    const WORDS = {
+        project: { one: 'project', many: 'projects', section: 'projects', all: 'All projects' },
+        post: { one: 'post', many: 'posts', section: 'blog', all: 'All posts' }
+    };
+
+    // ---------- Small helpers ----------
+
+    const byId = id => document.getElementById(id);
+
+    // el('a', { class: 'x', href: '#y' }, 'text', childNode)
+    function el(tag, attrs, ...children) {
+        const node = document.createElement(tag);
+        for (const [name, value] of Object.entries(attrs || {})) {
+            if (value === null || value === undefined || value === false) continue;
+            if (name === 'class') node.className = value;
+            else node.setAttribute(name, value === true ? '' : String(value));
+        }
+        node.append(...children.filter(child => child !== null && child !== undefined && child !== false));
+        return node;
+    }
+
+    function hiddenText(text) {
+        return el('span', { class: 'visually-hidden' }, text);
+    }
+
+    // Replaces everything inside a node.
+    function fill(node, ...children) {
+        while (node.firstChild) node.removeChild(node.firstChild);
+        node.append(...children);
+    }
+
+    // Each feature starts on its own, so a failure in one never takes down the rest.
+    function start(name, fn) {
+        try {
+            fn();
+        } catch (error) {
+            console.error(`Could not set up ${name}:`, error);
+        }
+    }
+
+    function jumpTo(top) {
+        try {
+            window.scrollTo({ top, left: 0, behavior: 'instant' });
+        } catch (error) {
+            window.scrollTo(0, top);
+        }
+    }
+
+    // A role or card inside a sideways row is lined up at the start of its
+    // row: that is one of the row's snap points, so the browser does not
+    // snap it partly out of view again.
+    function scrollToSection(section) {
+        const inRow = Boolean(section.closest && section.closest('.hscroll-view'));
+        try {
+            section.scrollIntoView({ behavior: 'instant', block: 'start', inline: inRow ? 'start' : 'nearest' });
+        } catch (error) {
+            section.scrollIntoView(true);
+        }
+    }
+
+    function focusQuietly(node) {
+        if (!node || !node.isConnected) return;
+        try {
+            node.focus({ preventScroll: true });
+        } catch (error) {
+            node.focus();
+        }
+    }
+
+    function withTimeout(promise, ms) {
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`No response after ${ms} ms`)), ms);
+            Promise.resolve(promise).then(
+                value => { clearTimeout(timer); resolve(value); },
+                error => { clearTimeout(timer); reject(error); }
+            );
+        });
+    }
+
+    // ---------- Icons ----------
+
+    // The same set as in index.html: a 16-unit grid, 1.5px strokes with square
+    // ends, styled by .icon in assets/site.css.
+    const ICON_PATHS = {
+        left: 'M7.5 3.5 3 8l4.5 4.5M3.5 8H13',
+        right: 'M8.5 3.5 13 8l-4.5 4.5M12.5 8H3',
+        down: 'M3.5 6 8 10.5 12.5 6',
+        close: 'M4 4l8 8M12 4l-8 8'
+    };
+    function icon(name) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', `icon icon-${name}`);
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', ICON_PATHS[name]);
+        svg.append(path);
+        return svg;
+    }
+
+    // ---------- Lists of projects and posts ----------
+
+    function entryNode(type, item) {
+        const link = el('a', { href: `#${type}-${item.slug}` }, el('span', { class: 'entry-name' }, item.title));
+        const title = el('h3', { class: 'entry-title' }, link);
+        const row = el('li', { class: 'entry' }, title);
+
+        // Second line: the subtitle when there is one (it is part of the title),
+        // otherwise the one-line summary.
+        if (item.subtitle) {
+            link.append(el('span', { class: 'entry-subtitle' }, hiddenText(': '), item.subtitle));
+        } else if (item.summary) {
+            row.append(el('p', { class: 'entry-summary' }, item.summary));
+        }
+
+        if (type === 'project' && item.dates) {
+            row.append(el('p', { class: 'entry-date' },
+                el('span', { 'aria-hidden': 'true' }, item.dates.label),
+                hiddenText(item.dates.spoken)));
+        } else if (type === 'post' && item.date) {
+            row.append(el('p', { class: 'entry-date' }, el('time', { datetime: item.date.iso }, item.date.label)));
+        }
+
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        if (tags.length) {
+            row.append(el('ul', { class: 'entry-tags', role: 'list' }, ...tags.map(tag => el('li', null, tag))));
+        }
+        return row;
+    }
+
+    // ---------- Projects: a grid with filters and a sort order ----------
+
+    // Newest: the latest finish first (then the latest start). Oldest: the
+    // earliest start first (then the earliest finish). A–Z: by title. Ties keep
+    // the order set in content/projects. The choice is remembered.
+    const SORTS = {
+        newest: {
+            label: 'Newest', spoken: 'newest first',
+            compare: (a, b) => cmp(b.dates && b.dates.end, a.dates && a.dates.end) || cmp(b.dates && b.dates.start, a.dates && a.dates.start)
+        },
+        oldest: {
+            label: 'Oldest', spoken: 'oldest first',
+            compare: (a, b) => cmp(a.dates && a.dates.start, b.dates && b.dates.start) || cmp(a.dates && a.dates.end, b.dates && b.dates.end)
+        },
+        title: {
+            label: 'A–Z', spoken: 'A to Z', name: 'A to Z',
+            compare: (a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true })
+        }
+    };
+    const DEFAULT_SORT = 'newest';
+
+    // Dates are "YYYY-MM" strings, so they compare as text; a missing date sorts last.
+    function cmp(a, b) {
+        if (a === b) return 0;
+        if (!a) return 1;
+        if (!b) return -1;
+        return a < b ? -1 : 1;
+    }
+
+    function readSort() {
+        try {
+            const saved = localStorage.getItem('projectSort');
+            return saved && SORTS[saved] ? saved : DEFAULT_SORT;
+        } catch (error) {
+            return DEFAULT_SORT;
+        }
+    }
+
+    function sortedProjects(key) {
+        const sort = SORTS[key] || SORTS[DEFAULT_SORT];
+        return projects
+            .map((project, index) => ({ project, index }))
+            .sort((a, b) => sort.compare(a.project, b.project) || a.index - b.index)
+            .map(entry => entry.project);
+    }
+
+    function setupProjects() {
+        const list = byId('projects-list');
+        if (!list) return;
+
+        if (!projects.length) {
+            const message = content
+                ? 'Projects will appear here once they are added to content/projects.'
+                : 'The project list did not load. Reload the page to try again.';
+            list.replaceWith(el('p', { class: 'notice' }, message));
+            return;
+        }
+
+        const nodes = new Map(projects.map(project => [project.slug, entryNode('project', project)]));
+        const status = byId('projects-status');
+        const state = { sort: readSort(), tag: null };
+
+        function show({ announce = false } = {}) {
+            const order = sortedProjects(state.sort);
+            // Previous / next on a project page follow the same order.
+            LISTS.project = order;
+            let visible = 0;
+            for (const project of order) {
+                const node = nodes.get(project.slug);
+                const match = state.tag === null || (project.tags || []).includes(state.tag);
+                node.hidden = !match;
+                if (match) visible += 1;
+            }
+            list.append(...order.map(project => nodes.get(project.slug)));   // moves the cards, keeping them
+            if (announce && status) {
+                const what = state.tag === null
+                    ? `all ${projects.length} projects`
+                    : `${visible} of ${projects.length} projects: ${state.tag}`;
+                status.textContent = `Showing ${what}, ${SORTS[state.sort].spoken}`;
+            }
+        }
+
+        setupSort(state, () => show({ announce: true }));
+        setupFilters(state, () => show({ announce: true }));
+        show();
+    }
+
+    function setupSort(state, changed) {
+        const box = byId('projects-sort');
+        if (!box || projects.length < 2) return;
+        const buttons = Object.entries(SORTS).map(([key, sort]) => {
+            const button = el('button', { type: 'button', class: 'sort-option', 'aria-pressed': key === state.sort ? 'true' : 'false' },
+                sort.name ? el('span', { 'aria-hidden': 'true' }, sort.label) : sort.label,
+                sort.name ? hiddenText(sort.name) : null);
+            button.addEventListener('click', () => {
+                if (state.sort === key) return;
+                state.sort = key;
+                try { localStorage.setItem('projectSort', key); } catch (error) { /* not kept: fine */ }
+                for (const entry of buttons) entry.button.setAttribute('aria-pressed', entry.key === key ? 'true' : 'false');
+                changed();
+            });
+            return { key, button };
+        });
+        box.append(el('span', { class: 'sort-options' }, ...buttons.map(entry => entry.button)));
+        box.hidden = false;
+    }
+
+    function setupFilters(state, changed) {
+        const box = byId('projects-filters');
+        if (!box) return;
+
+        const counts = new Map();
+        for (const project of projects) {
+            for (const tag of project.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+        }
+        if (counts.size < 2) return;   // nothing worth filtering
+
+        const tags = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+        const buttons = [null, ...tags].map(tag => {
+            const button = el('button', { type: 'button', class: 'filter', 'aria-pressed': tag === null ? 'true' : 'false' },
+                tag === null ? 'All' : tag,
+                el('span', { class: 'count' }, hiddenText('('), String(tag === null ? projects.length : counts.get(tag)), hiddenText(')')));
+            button.addEventListener('click', () => {
+                state.tag = tag;
+                for (const entry of buttons) entry.button.setAttribute('aria-pressed', entry.tag === tag ? 'true' : 'false');
+                changed();
+            });
+            return { tag, button };
+        });
+
+        box.append(...buttons.map(entry => entry.button));
+        box.hidden = false;
+    }
+
+    // The Blog section and its menu link stay hidden until there is a post.
+    function setupPosts() {
+        const list = byId('posts-list');
+        const section = byId('blog');
+        const navItem = byId('nav-blog');
+        const heroItem = byId('hero-blog');
+        if (!list || !section || !posts.length) return;
+        list.append(...posts.map(post => entryNode('post', post)));
+        section.hidden = false;
+        if (navItem) navItem.hidden = false;
+        if (heroItem) heroItem.hidden = false;
+    }
+
+    // ---------- Single project / post view ----------
+
+    const homeView = byId('home-view');
+    const detailView = byId('detail-view');
+    const detail = {
+        back: byId('detail-back'),
+        backLabel: byId('detail-back-label'),
+        meta: byId('detail-meta'),
+        title: byId('detail-title'),
+        subtitle: byId('detail-subtitle'),
+        figure: byId('detail-figure'),
+        toc: byId('detail-toc'),
+        tocList: byId('detail-toc-list'),
+        body: byId('detail-body'),
+        pager: byId('detail-pager')
+    };
+    const baseTitle = document.title;
+    const brand = document.querySelector('.brand');
+    const siteName = brand ? brand.textContent.trim() : baseTitle;
+
+    let view = 'home';
+    let homeHash = '';        // the address the visitor left the main page from
+    let homeScrollY = 0;      // ...and how far down they were
+    let homeRows = [];        // ...and how far along each sideways row
+    let lastTrigger = null;   // ...and the link they used, if they clicked one
+    let homeSaved = false;    // whether the four above describe the latest visit to a page
+    let routedHash = '';      // the address the page was showing before the latest change
+    let shown = null;         // { type, slug } of the item on screen, if any
+
+    function parseHash(hash) {
+        const match = /^#(project|post)-([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(hash);
+        return match ? { type: match[1], slug: match[2] } : null;
+    }
+
+    function setText(node, text) {
+        node.textContent = text || '';
+        node.hidden = !text;
+    }
+
+    function addMeta(label, ...value) {
+        detail.meta.append(el('div', null, el('dt', null, label), el('dd', null, ...value)));
+    }
+
+    // Every project page reads like a blog post, whatever its Markdown holds:
+    // a centred header with the title, the subtitle and a row of facts (Role,
+    // Timeline, Tools, Discipline, from the case study's facts table and the
+    // project's dates and tags); the lead picture; the opening paragraphs as a
+    // lede; the sections in one reading column as wide as the widest pictures
+    // (see "Projects and posts read like blog posts"); then the way on.
+    // A Team column in a facts table is recognised but not shown: project
+    // pages leave the team out.
+    const FACT_LABELS = { role: 'Role', team: 'Team', when: 'Timeline', timeline: 'Timeline', tools: 'Tools' };
+    const HIDDEN_FACTS = new Set(['Team']);
+
+    // Takes the opening paragraphs, the facts table and the lead picture out
+    // of a rendered case study, so they can sit in the page's own places.
+    function liftIntro(body) {
+        const intro = [];
+        while (body.firstElementChild && body.firstElementChild.matches('p, ul, ol') && !isPicture(body.firstElementChild)) {
+            intro.push(body.firstElementChild);
+            body.firstElementChild.remove();
+        }
+        const facts = [];
+        const first = body.firstElementChild;
+        const table = first && (first.matches('table') ? first : first.querySelector(':scope > table'));
+        const heads = table ? [...table.querySelectorAll('thead th')].map(th => th.textContent.trim().toLowerCase()) : [];
+        if (table && heads.length && heads.every(h => FACT_LABELS[h])) {
+            const cells = [...table.querySelectorAll('tbody tr:first-child td')];
+            heads.forEach((h, i) => { if (cells[i] && !HIDDEN_FACTS.has(FACT_LABELS[h])) facts.push([FACT_LABELS[h], cells[i].textContent.trim()]); });
+            first.remove();
+        }
+        let lead = null;
+        const next = body.firstElementChild;
+        if (next && isPicture(next)) {
+            const caption = next.nextElementSibling && isCaption(next.nextElementSibling) ? next.nextElementSibling : null;
+            if (caption) caption.classList.add('caption');
+            lead = [next, caption].filter(Boolean);
+            lead.forEach(node => node.remove());
+        }
+        return { intro, facts, lead };
+    }
+
+    function pagerLink(type, item, direction) {
+        const label = `${direction === 'prev' ? 'Previous' : 'Next'} ${WORDS[type].one}`;
+        return el('a', { class: `pager-${direction}`, href: `#${type}-${item.slug}` },
+            el('span', { class: 'pager-label' }, direction === 'prev' ? icon('left') : null, label, direction === 'next' ? icon('right') : null),
+            hiddenText(': '),
+            el('span', { class: 'pager-title' }, item.title),
+            item.subtitle ? el('span', { class: 'pager-sub' }, item.subtitle) : null);
+    }
+
+    function renderDetail(type, slug) {
+        const words = WORDS[type];
+        const list = LISTS[type];
+        const index = list.findIndex(item => item.slug === slug);
+        const item = list[index];
+
+        fill(detail.meta);
+        fill(detail.pager);
+        detail.pager.hidden = true;
+        fill(detail.figure);
+        detail.figure.hidden = true;
+        fill(detail.tocList);
+        detail.toc.hidden = true;
+        hideLike();
+
+        // With no posts the Blog section is hidden, so "back" goes to the top instead.
+        const hasList = list.length > 0;
+        detail.back.setAttribute('href', hasList ? `#${words.section}` : '#home');
+        detail.backLabel.textContent = hasList ? words.all : 'Home';
+
+        if (!item) {
+            const name = words.one.charAt(0).toUpperCase() + words.one.slice(1);
+            detail.title.textContent = `${name} not found`;
+            setText(detail.subtitle, '');
+            fill(detail.body, el('p', null,
+                content
+                    ? `This address does not match a ${words.one} on this site. It may have been renamed or removed.`
+                    : 'The content for this page did not load. Reload the page to try again.'));
+            document.title = `${name} not found | ${siteName}`;
+            return;
+        }
+
+        detail.title.textContent = item.title;
+
+        // Rendered from this repository's own Markdown by scripts/build.js.
+        detail.body.innerHTML = item.html || '';
+        const { intro, facts, lead } = type === 'project' ? liftIntro(detail.body) : { intro: [], facts: [], lead: null };
+
+        // The title, and the subtitle under it (a project without one uses its
+        // summary there).
+        const subtitle = item.subtitle || (type === 'project' ? item.summary : '');
+        setText(detail.subtitle, subtitle);
+
+        // The opening paragraphs lead the article in a larger size; a project
+        // with none of its own opens with its summary, unless that is already
+        // the subtitle.
+        const lede = intro.length ? intro
+            : type === 'project' && item.summary && item.summary !== subtitle ? [el('p', null, item.summary)] : [];
+        if (lede.length) detail.body.prepend(el('div', { class: 'post-lede' }, ...lede));
+
+        if (type === 'project') {
+            for (const [label, value] of facts) addMeta(label, value);
+            if (item.dates && !facts.some(([label]) => label === 'Timeline')) {
+                addMeta('Timeline', el('span', { 'aria-hidden': 'true' }, item.dates.label), hiddenText(item.dates.spoken));
+            }
+        }
+        if (type === 'post' && item.date) {
+            addMeta('Published', el('time', { datetime: item.date.iso }, item.date.label));
+        }
+        if (Array.isArray(item.tags) && item.tags.length) {
+            addMeta(type === 'project' ? 'Discipline' : 'Topics', item.tags.join(', '));
+        }
+
+        // The facts sit in one row, up to four across.
+        detail.meta.style.setProperty('--facts', String(Math.min(4, detail.meta.childElementCount || 1)));
+
+        // The lead picture (or a post's cover picture, named in its
+        // frontmatter) opens the article, wider than the text.
+        if (lead) {
+            const figure = makeFigure(lead[0], lead[1] || null);
+            figure.classList.add('is-lead');
+            detail.figure.append(figure);
+            detail.figure.hidden = false;
+        } else if (item.image) {
+            detail.figure.append(el('figure', { class: 'post-figure is-lead' }, el('img', { class: 'detail-image', src: item.image, alt: item.imageAlt || '' })));
+            detail.figure.hidden = false;
+        }
+
+        arrangeArticle(detail.body);
+        buildContents(detail.body);
+        markLightArt(detail.body);
+        markLightArt(detail.figure);
+
+        const previous = list[index - 1];
+        const next = list[index + 1];
+        if (previous) detail.pager.append(pagerLink(type, previous, 'prev'));
+        if (next) detail.pager.append(pagerLink(type, next, 'next'));
+        detail.pager.setAttribute('aria-label', `More ${words.many}`);
+        detail.pager.hidden = !previous && !next;
+
+        document.title = `${item.title} | ${siteName}`;
+        if (type === 'post') showLike(item.slug);
+        scheduleArticle();
+    }
+
+    function markCurrent(sectionId) {
+        document.querySelectorAll('#nav-list a').forEach(link => {
+            if (sectionId && link.getAttribute('href') === `#${sectionId}`) link.setAttribute('aria-current', 'true');
+            else link.removeAttribute('aria-current');
+        });
+    }
+
+    // Remembers where the visitor is on the main page as they leave it.
+    function saveHome(trigger, hash) {
+        lastTrigger = trigger;
+        homeHash = hash;
+        homeScrollY = window.scrollY;
+        homeRows = [...document.querySelectorAll('.hscroll-view')].map(row => [row, row.scrollLeft]);
+        homeSaved = true;
+    }
+
+    function openDetail(target, isFirstLoad) {
+        // Opened without a click (a typed address, Forward, a script): the
+        // page has not moved yet, so the position is still the visitor's.
+        // The address has already changed by now, so use the one the page showed.
+        if (view === 'home' && !isFirstLoad && !homeSaved) saveHome(null, routedHash);
+        shown = target;
+        renderDetail(target.type, target.slug);
+        homeView.hidden = true;
+        detailView.hidden = false;
+        view = 'detail';
+        markCurrent(WORDS[target.type].section);
+        jumpTo(0);
+        if (!isFirstLoad) focusQuietly(detail.title);
+    }
+
+    function openHome(hash, isFirstLoad) {
+        let id = hash.slice(1);
+        try {
+            id = decodeURIComponent(id);
+        } catch (error) {
+            id = '';
+        }
+        const wasDetail = view === 'detail';
+        if (wasDetail) {
+            detailView.hidden = true;
+            homeView.hidden = false;
+            view = 'home';
+            shown = null;
+            hideLike();
+            document.title = baseTitle;
+            markCurrent(null);
+        }
+
+        // Worked out only now that the main page is showing again.
+        const section = id ? byId(id) : null;
+        const reachable = Boolean(section) && homeView.contains(section) && !section.closest('[hidden]');
+
+        if (wasDetail) {
+            // Back to the list the visitor came from: put them where they were.
+            const cameFromHere = Boolean(lastTrigger) && lastTrigger.isConnected &&
+                (hash === homeHash || (reachable && section.contains(lastTrigger)));
+            if (cameFromHere) {
+                for (const [row, left] of homeRows) row.scrollLeft = left;
+                jumpTo(homeScrollY);
+                focusQuietly(lastTrigger);
+            } else if (reachable) {
+                scrollToSection(section);
+            } else if (homeSaved && hash === homeHash) {
+                // Back to where they left the page, even if they did not get
+                // there through a link on it.
+                for (const [row, left] of homeRows) row.scrollLeft = left;
+                jumpTo(homeScrollY);
+            } else {
+                jumpTo(0);
+            }
+            homeSaved = false;
+        } else if (isFirstLoad && reachable) {
+            settleAnchor(section, hash);
+        }
+    }
+
+    // Web fonts can shift the layout just after load. If the page opened at a
+    // section link and the visitor has not started using it, line the section up again.
+    function settleAnchor(section, hash) {
+        if (!document.fonts || !document.fonts.ready) return;
+        let touched = false;
+        const touch = () => { touched = true; };
+        ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(type =>
+            window.addEventListener(type, touch, { once: true, passive: true }));
+        document.fonts.ready.then(() => {
+            if (!touched && view === 'home' && location.hash === hash) scrollToSection(section);
+        });
+    }
+
+    function route(isFirstLoad) {
+        const hash = location.hash;
+        const target = parseHash(hash);
+        if (target) openDetail(target, isFirstLoad);
+        else openHome(hash, isFirstLoad);
+        routedHash = hash;
+    }
+
+    function setupRouting() {
+        if (!homeView || !detailView || Object.values(detail).some(node => !node)) return;
+        // Remember where the visitor left the main page: the link they used, the
+        // address and how far down they were. This is read at the click itself,
+        // because by the time the address changes on Back or Forward the browser
+        // may already have moved the page.
+        document.addEventListener('click', event => {
+            const link = event.target.closest && event.target.closest('a[href^="#project-"], a[href^="#post-"]');
+            if (link && view === 'home') saveHome(link, location.hash);
+        });
+        window.addEventListener('hashchange', () => route(false));
+        route(true);
+    }
+
+    // ---------- Blog likes (optional, see Settings) ----------
+
+    const likes = { db: null, counts: new Map(), busy: new Set() };
+    const likeBox = byId('detail-like');
+    const likeButton = byId('like-button');
+    const likeCount = byId('like-count');
+    const likeStatus = byId('like-status');
+
+    function loadScript(src) {
+        return withTimeout(new Promise((resolve, reject) => {
+            const script = el('script', { src });
+            script.onload = resolve;
+            script.onerror = () => reject(new Error(`Could not load ${src}`));
+            document.head.append(script);
+        }), NETWORK_TIMEOUT_MS);
+    }
+
+    function hasLiked(slug) {
+        try {
+            return localStorage.getItem(`liked-${slug}`) === 'true';
+        } catch (error) {
+            return false;   // storage unavailable (private mode and similar)
+        }
+    }
+
+    function rememberLiked(slug, liked) {
+        try {
+            localStorage.setItem(`liked-${slug}`, liked ? 'true' : 'false');
+        } catch (error) {
+            // Nothing to do: the like still counts, it just is not remembered here.
+        }
+    }
+
+    function hideLike() {
+        if (likeBox) likeBox.hidden = true;
+    }
+
+    function drawLike(slug) {
+        if (!likeBox || !shown || shown.type !== 'post' || shown.slug !== slug || !likes.counts.has(slug)) return;
+        const liked = hasLiked(slug);
+        const count = likes.counts.get(slug);
+        likeButton.textContent = liked ? 'Liked' : 'Like';
+        likeButton.setAttribute('aria-pressed', liked ? 'true' : 'false');
+        likeButton.disabled = likes.busy.has(slug);
+        likeCount.textContent = `${count} ${count === 1 ? 'like' : 'likes'}`;
+        likeBox.hidden = false;
+    }
+
+    // Shows the like button once the count has arrived. A slow or unreachable
+    // database only means no button; the post itself never waits for it.
+    async function showLike(slug) {
+        if (!likes.db) return;
+        try {
+            const snapshot = await withTimeout(likes.db.child(slug).child('count').once('value'), NETWORK_TIMEOUT_MS);
+            const value = snapshot.val();
+            likes.counts.set(slug, typeof value === 'number' ? value : 0);
+            drawLike(slug);
+        } catch (error) {
+            console.warn('Like count unavailable:', error);
+        }
+    }
+
+    async function toggleLike() {
+        if (!likes.db || !shown || shown.type !== 'post') return;
+        const slug = shown.slug;
+        if (likes.busy.has(slug)) return;
+        likes.busy.add(slug);
+        drawLike(slug);
+        const wasLiked = hasLiked(slug);
+        let message = '';
+        try {
+            // Add or remove one like atomically; never go below zero.
+            const result = await withTimeout(likes.db.child(slug).child('count').transaction(current => {
+                const next = (typeof current === 'number' ? current : 0) + (wasLiked ? -1 : 1);
+                return next < 0 ? undefined : next;
+            }), NETWORK_TIMEOUT_MS);
+            if (result && result.committed) {
+                rememberLiked(slug, !wasLiked);
+                likes.counts.set(slug, result.snapshot.val());
+                message = wasLiked ? 'Like removed' : 'Liked';
+            }
+        } catch (error) {
+            console.warn('Could not save the like:', error);
+            message = 'Your like could not be saved. Try again in a moment.';
+        }
+        likes.busy.delete(slug);
+        drawLike(slug);
+        if (likeStatus) likeStatus.textContent = message;
+    }
+
+    async function setupLikes() {
+        if (!FIREBASE_CONFIG || !posts.length || !likeBox || !likeButton || !likeCount) return;
+        try {
+            await loadScript(`${FIREBASE_SDK}firebase-app-compat.js`);
+            await loadScript(`${FIREBASE_SDK}firebase-database-compat.js`);
+            if (RECAPTCHA_V3_SITE_KEY) await loadScript(`${FIREBASE_SDK}firebase-app-check-compat.js`);
+            const firebase = window.firebase;
+            firebase.initializeApp(FIREBASE_CONFIG);
+            if (RECAPTCHA_V3_SITE_KEY && typeof firebase.appCheck === 'function') {
+                firebase.appCheck().activate(RECAPTCHA_V3_SITE_KEY, true);
+            }
+            likes.db = firebase.database().ref('blog-likes');
+            likeButton.addEventListener('click', toggleLike);
+            if (shown && shown.type === 'post') showLike(shown.slug);
+        } catch (error) {
+            console.warn('Blog likes are unavailable:', error);
+        }
+    }
+
+    // ---------- Menu (small screens) ----------
+
+    function setupMenu() {
+        const toggle = document.querySelector('.nav-toggle');
+        const list = byId('nav-list');
+        if (!toggle || !list) return;
+
+        const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
+        const setOpen = open => {
+            list.classList.toggle('is-open', open);
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            const word = toggle.querySelector('span');
+            if (word) word.textContent = open ? 'Close' : 'Menu';   // the icon follows aria-expanded (assets/site.css)
+        };
+
+        toggle.addEventListener('click', () => setOpen(!isOpen()));
+        list.addEventListener('click', event => {
+            if (event.target.closest('a')) setOpen(false);
+        });
+        document.addEventListener('click', event => {
+            if (isOpen() && !event.target.closest('.site-header')) setOpen(false);
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && isOpen()) {
+                setOpen(false);
+                toggle.focus();
+            }
+        });
+
+        // Leaving the small-screen layout closes the menu.
+        const wide = window.matchMedia('(min-width: 56.0625rem)');   // matches the stylesheet's menu breakpoint
+        const onChange = event => { if (event.matches) setOpen(false); };
+        if (wide.addEventListener) wide.addEventListener('change', onChange);
+        else if (wide.addListener) wide.addListener(onChange);
+    }
+
+    // ---------- Display choices: dark mode and dyslexia-friendly font ----------
+
+    // Both choices are kept in the browser, and applied before first paint by
+    // the small script in the page head. Dark is the default.
+    function setupPrefs() {
+        const root = document.documentElement;
+        const themeButton = byId('theme-toggle');
+        const fontButton = byId('font-toggle');
+        const themeColor = document.querySelector('meta[name="theme-color"]');
+        const save = (key, value) => {
+            try {
+                localStorage.setItem(key, value);
+            } catch (error) {
+                // Storage unavailable: the choice lasts for this visit only.
+            }
+        };
+
+        function drawTheme() {
+            const dark = root.getAttribute('data-theme') !== 'light';
+            if (themeButton) themeButton.setAttribute('aria-pressed', dark ? 'true' : 'false');
+            if (themeColor) themeColor.setAttribute('content', dark ? '#000000' : '#ffffff');
+        }
+        function drawFont() {
+            const on = root.getAttribute('data-font') === 'dyslexic';
+            if (fontButton) fontButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+
+        if (themeButton) {
+            themeButton.addEventListener('click', () => {
+                const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+                root.setAttribute('data-theme', next);
+                save('theme', next);
+                drawTheme();
+            });
+        }
+        if (fontButton) {
+            fontButton.addEventListener('click', () => {
+                const on = root.getAttribute('data-font') !== 'dyslexic';
+                if (on) root.setAttribute('data-font', 'dyslexic');
+                else root.removeAttribute('data-font');
+                save('font', on ? 'dyslexic' : 'default');
+                drawFont();
+            });
+        }
+        drawTheme();
+        drawFont();
+    }
+
+    // ---------- Skills: press one to see where it was used ----------
+
+    // Every role, every point under a role (data-skills in index.html) and every
+    // project (the "skills" line in its .md file) lists the skills it involved,
+    // spelled exactly as in the Skills section. A skill used somewhere becomes a
+    // button; pressing it lists that work in a panel that opens right under it.
+    function setupSkills() {
+        const chips = [...document.querySelectorAll('#skills .chips > li')];
+        if (!chips.length) return;
+        const listed = node => (node.getAttribute('data-skills') || '').split('|').map(name => name.trim()).filter(Boolean);
+        const text = node => (node ? node.textContent.trim() : '');
+
+        // Work roles first, then internships: on the page the internships come
+        // first, in their drawer under the Experience title, but results read
+        // best from the most recent work.
+        const allRoles = [...document.querySelectorAll('#experience .role')];
+        const isInternship = role => Boolean(role.closest('.track-internships'));
+        const roles = [...allRoles.filter(role => !isInternship(role)), ...allRoles.filter(isInternship)].map(role => ({
+            id: role.id,
+            title: text(role.querySelector('.role-name')),
+            org: text(role.querySelector('.role-org')),
+            dates: role.querySelector('.role-dates'),
+            internship: isInternship(role),
+            skills: listed(role),
+            points: [...role.querySelectorAll('.points li')].map(point => ({ node: point, skills: listed(point) }))
+        }));
+
+        function find(skill) {
+            const inRoles = roles
+                .map(role => ({ role, points: role.points.filter(point => point.skills.includes(skill)) }))
+                .filter(match => match.points.length || match.role.skills.includes(skill));
+            const inProjects = projects.filter(project => Array.isArray(project.skills) && project.skills.includes(skill));
+            return { inRoles, inProjects, total: inRoles.length + inProjects.length };
+        }
+
+        const status = el('p', { class: 'visually-hidden', role: 'status' });
+        const panel = el('div', { class: 'skill-results', hidden: true });
+        // The panel opens right under the pressed skill: it sits in an item of
+        // its own in the skills list, placed after the last skill on the
+        // pressed skill's line, so the skills above stay where they are and
+        // the lines below move down to make room. (An item, not a bare box:
+        // a list may only hold items.) Closed, it stays where it was, hidden.
+        const slot = el('li', { class: 'skill-slot', hidden: true }, panel);
+        let active = null;   // { skill, button }
+        let notchX = null;   // where the point on the panel's top edge is, in px from the list's left
+
+        // Opening, closing and moving the panel are animated, unless the
+        // visitor asks for less motion (or the browser cannot animate).
+        const DURATION = 280;
+        const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
+        const moving = () => typeof slot.animate === 'function'
+            && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        let growing = null;   // the panel's running height animation
+
+        // The last skill on the same line as `item`, as the skills fall with
+        // the panel (and any copy of it still folding away) out of their line.
+        function lineEnd(item) {
+            const list = item.parentElement;
+            const aside = [...list.children].filter(node => node.classList.contains('skill-slot'));
+            aside.forEach(node => node.classList.add('is-measuring'));
+            const items = [...list.children].filter(node => !node.classList.contains('skill-slot'));
+            const top = item.offsetTop;
+            let end = item;
+            for (let i = items.indexOf(item) + 1; i < items.length && Math.abs(items[i].offsetTop - top) < 2; i++) end = items[i];
+            aside.forEach(node => node.classList.remove('is-measuring'));
+            return end;
+        }
+
+        // Puts the point on the panel's top edge under the pressed skill. It
+        // slides there when the panel stays on the same line, and is simply
+        // put there otherwise.
+        function placeNotch(button, slide) {
+            const list = slot.parentElement;
+            if (!list) return;
+            const box = list.getBoundingClientRect();
+            const skill = button.getBoundingClientRect();
+            const x = Math.round(Math.min(box.width - 18, Math.max(18, skill.left + skill.width / 2 - box.left)));
+            if (x === notchX) return;
+            notchX = x;
+            if (!slide) slot.classList.add('is-placing');
+            panel.style.setProperty('--notch-x', `${x}px`);
+            if (!slide) {
+                void panel.offsetWidth;   // takes the new place before the slide is allowed again
+                slot.classList.remove('is-placing');
+            }
+        }
+
+        function stopGrowing() {
+            if (!growing) return;
+            const animation = growing;
+            growing = null;
+            animation.cancel();
+            slot.classList.remove('is-moving');
+        }
+
+        // Takes the panel from the height it had to the height it needs now,
+        // clipped on the way; the lines below follow it.
+        function grow(from) {
+            if (!moving()) return;
+            const to = slot.getBoundingClientRect().height;
+            if (Math.abs(to - from) < 1) return;
+            slot.classList.add('is-moving');
+            const animation = slot.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: DURATION, easing: EASE });
+            growing = animation;
+            const done = () => {
+                if (growing !== animation) return;
+                growing = null;
+                slot.classList.remove('is-moving');
+            };
+            animation.onfinish = done;
+            animation.oncancel = done;
+        }
+
+        // New contents fade in as the panel opens or changes.
+        function fadeIn() {
+            if (!moving()) return;
+            for (const child of panel.children) {
+                child.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 40, easing: 'ease-out', fill: 'backwards' });
+            }
+        }
+
+        // Leaves a copy of the open panel in its place, to fold up and go,
+        // while the panel itself closes or moves at once. The copy is hidden
+        // from assistive technology and cannot be used.
+        function leaveCopy() {
+            if (!slot.isConnected || slot.hidden || panel.hidden) return;
+            const height = slot.getBoundingClientRect().height;
+            stopGrowing();
+            if (!moving() || height < 1) return;
+            const copy = slot.cloneNode(true);
+            copy.classList.remove('is-placing');
+            copy.classList.add('is-leaving');
+            copy.setAttribute('aria-hidden', 'true');
+            copy.setAttribute('inert', '');
+            const inner = copy.querySelector('.skill-results');
+            if (inner) inner.className = 'skill-results-ghost';   // only the panel itself answers to .skill-results
+            slot.before(copy);
+            const fold = copy.animate([{ height: `${height}px` }, { height: '0px' }], { duration: DURATION, easing: EASE, fill: 'forwards' });
+            if (inner) inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: Math.round(DURATION * 0.75), easing: 'ease-in', fill: 'forwards' });
+            const gone = () => copy.remove();
+            fold.onfinish = gone;
+            fold.oncancel = gone;
+        }
+
+        // Keeps the pressed skill where it is on the screen while a copy
+        // above it folds up (the page would otherwise slide up under the
+        // pointer). Anything else that moves the page takes over at once:
+        // the visitor scrolling, pressing a key or the pointer, a link being
+        // followed, or another skill being pressed.
+        let stillRun = 0;
+        function keepStill(node, top) {
+            const run = ++stillRun;
+            // The browser's own scroll anchoring would correct the same drift
+            // with an anchor of its own choosing; it is off meanwhile (on the
+            // body: Chrome ignores it on the root element here).
+            const root = document.body;
+            let expected = window.scrollY;
+            const fix = () => {
+                const drift = node.getBoundingClientRect().top - top;
+                if (Math.abs(drift) >= 0.5) jumpTo(window.scrollY + drift);
+                expected = window.scrollY;
+            };
+            fix();
+            if (!moving()) {
+                root.style.removeProperty('overflow-anchor');
+                return;
+            }
+            const until = performance.now() + DURATION + 60;
+            let done = false;
+            const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+            const leaving = ['hashchange', 'popstate'];
+            const finish = () => {
+                if (done) return;
+                done = true;
+                if (run === stillRun) root.style.removeProperty('overflow-anchor');
+                inputs.forEach(name => window.removeEventListener(name, takeOver, true));
+                leaving.forEach(name => window.removeEventListener(name, finish));
+            };
+            // The visitor scrolls, presses a key or the pointer: what is still
+            // folding up above the skill goes at once, the page held where it
+            // is, and their scroll or press carries on from there.
+            function takeOver() {
+                if (done) return;
+                document.querySelectorAll('#skills .skill-slot.is-leaving').forEach(copy => {
+                    if (copy.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) copy.remove();
+                });
+                if (Math.abs(window.scrollY - expected) <= 1) fix();
+                finish();
+            }
+            root.style.setProperty('overflow-anchor', 'none');
+            inputs.forEach(name => window.addEventListener(name, takeOver, { capture: true, passive: true }));
+            leaving.forEach(name => window.addEventListener(name, finish));
+            const step = now => {
+                if (done) return;
+                // Something else moved the page (a link followed, a script):
+                // that stands.
+                if (run !== stillRun || Math.abs(window.scrollY - expected) > 1) { finish(); return; }
+                fix();
+                if (now < until) requestAnimationFrame(step);
+                else finish();
+            };
+            requestAnimationFrame(step);
+        }
+
+        // Brings a skill back into view after its panel closes, if it is out
+        // of sight (under the header, or below the window).
+        function showSkill(button) {
+            if (!button || !button.isConnected) return;
+            const box = button.getBoundingClientRect();
+            const header = document.querySelector('.site-header');
+            const top = header ? header.getBoundingClientRect().bottom : 0;
+            if (box.top >= top && box.bottom <= window.innerHeight) return;
+            try {
+                button.scrollIntoView({ block: 'nearest', behavior: moving() ? 'smooth' : 'instant' });
+            } catch (error) {
+                button.scrollIntoView(false);
+            }
+        }
+
+        function close() {
+            if (active) active.button.setAttribute('aria-pressed', 'false');
+            active = null;
+            leaveCopy();
+            slot.hidden = true;
+            panel.hidden = true;
+            status.textContent = '';
+        }
+
+        const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+        const joinList = parts => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] || '');
+
+        // A role in the results: its dates (newest first, as on the timeline),
+        // title, organisation, and the points that used the skill.
+        function roleResult({ role, points }) {
+            const item = el('li', { class: 'result-role' });
+            if (role.dates) item.append(role.dates.cloneNode(true));
+            item.append(el('a', { class: 'result-title', href: `#${role.id}` }, role.title));
+            if (role.org) item.append(el('p', { class: 'result-where' }, role.org));
+            if (points.length) {
+                const list = el('ul', { class: 'points', role: 'list' });
+                for (const point of points) {
+                    const copy = el('li');
+                    copy.innerHTML = point.node.innerHTML;   // this page's own markup
+                    list.append(copy);
+                }
+                item.append(list);
+            }
+            return item;
+        }
+
+        // A project in the results: a small card like the ones in Projects.
+        function projectResult(project) {
+            return el('li', null, el('a', { class: 'result-card', href: `#project-${project.slug}` },
+                el('span', { class: 'result-title' }, project.title),
+                project.subtitle ? el('span', { class: 'result-subtitle' }, hiddenText(': '), project.subtitle) : null,
+                project.dates ? el('span', { class: 'result-date' }, el('span', { 'aria-hidden': 'true' }, project.dates.label), hiddenText(`, ${project.dates.spoken}`)) : null));
+        }
+
+        function group(title, items, list) {
+            return el('section', { class: 'skill-results-group' },
+                el('h5', { class: 'skill-results-label' }, title, el('span', { class: 'count' }, hiddenText(', '), String(items))),
+                list);
+        }
+
+        function open(skill, button, found) {
+            const top = button.getBoundingClientRect().top;
+            const end = lineEnd(button.closest('li'));
+            // Another skill on the same line: the panel stays and changes.
+            // Anywhere else: a copy folds up where it was, and it opens here.
+            const stays = slot.isConnected && !slot.hidden && !panel.hidden && slot.previousElementSibling === end;
+            const from = stays ? slot.getBoundingClientRect().height : 0;
+            if (!stays) leaveCopy();
+            stopGrowing();
+
+            if (active) active.button.setAttribute('aria-pressed', 'false');
+            active = { skill, button };
+            button.setAttribute('aria-pressed', 'true');
+
+            const work = found.inRoles.filter(match => !match.role.internship);
+            const internships = found.inRoles.filter(match => match.role.internship);
+            const parts = [];
+            if (work.length) parts.push(count(work.length, 'work role'));
+            if (internships.length) parts.push(count(internships.length, 'internship'));
+            if (found.inProjects.length) parts.push(count(found.inProjects.length, 'project'));
+
+            const closeButton = el('button', { type: 'button', class: 'btn skill-results-close' }, icon('close'), 'Close');
+            closeButton.addEventListener('click', () => {
+                const last = active && active.button;
+                close();
+                focusQuietly(last);
+                showSkill(last);
+            });
+            fill(panel, el('div', { class: 'skill-results-head' },
+                closeButton,
+                el('div', { class: 'skill-results-heading' },
+                    el('h4', { class: 'skill-results-title' }, skill),
+                    el('p', { class: 'skill-results-summary' }, `Used in ${joinList(parts)}`))));
+
+            if (work.length) {
+                panel.append(group('Work experience', work.length,
+                    el('ul', { class: 'skill-results-roles', role: 'list' }, ...work.map(roleResult))));
+            }
+            if (internships.length) {
+                panel.append(group('Internships', internships.length,
+                    el('ul', { class: 'skill-results-roles', role: 'list' }, ...internships.map(roleResult))));
+            }
+            if (found.inProjects.length) {
+                panel.append(group('Projects', found.inProjects.length,
+                    el('ul', { class: 'skill-results-projects', role: 'list' }, ...found.inProjects.map(projectResult))));
+            }
+
+            if (!stays) {
+                end.after(slot);
+                notchX = null;
+            }
+            slot.hidden = false;
+            panel.hidden = false;
+            placeNotch(button, stays);
+            grow(from);
+            fadeIn();
+            keepStill(button, top);
+            status.textContent = `${skill}: used in ${joinList(parts)}, listed below it`;
+        }
+
+        // When the skills fall differently (another window width, the other
+        // typeface, a larger text size), the open panel moves to the end of
+        // the pressed skill's line again, and anything still folding away
+        // goes at once. Changes in height alone (the panel itself opening)
+        // are left alone.
+        function reposition() {
+            if (!active || slot.hidden || !slot.isConnected || !slot.parentElement.offsetWidth) return;
+            const end = lineEnd(active.button.closest('li'));
+            if (slot.previousElementSibling !== end) {
+                document.querySelectorAll('#skills .skill-slot.is-leaving').forEach(copy => copy.remove());
+                const focused = slot.contains(document.activeElement) ? document.activeElement : null;
+                stopGrowing();
+                end.after(slot);
+                if (focused) focusQuietly(focused);
+            }
+            placeNotch(active.button, false);
+        }
+        if ('ResizeObserver' in window) {
+            const widths = new WeakMap();
+            const watch = new ResizeObserver(entries => {
+                const relaid = entries.some(entry => {
+                    if (!entry.target.classList.contains('chips')) return true;   // a skill changed size
+                    const width = Math.round(entry.contentRect.width);
+                    const before = widths.get(entry.target);
+                    widths.set(entry.target, width);
+                    return before !== width;
+                });
+                if (relaid) reposition();
+            });
+            for (const list of document.querySelectorAll('#skills .chips')) watch.observe(list);
+            for (const chip of chips) watch.observe(chip);
+        }
+
+        // Escape closes the results, unless the visitor is typing in a field.
+        // Focus goes back to the skill if it was on the skill or in the results
+        // (some browsers, such as Firefox and Safari on a Mac, do not focus a
+        // button when it is clicked, so focus may be elsewhere).
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || !active) return;
+            if (event.target.closest && event.target.closest('input, textarea, select')) return;
+            const last = active.button;
+            const focusWasHere = panel.contains(document.activeElement) || document.activeElement === last;
+            close();
+            if (focusWasHere) {
+                focusQuietly(last);
+                showSkill(last);
+            }
+        });
+
+        for (const chip of chips) {
+            const skill = text(chip);
+            const found = find(skill);
+            if (!found.total) continue;   // not tied to a role or project: stays a plain label
+            const button = el('button', { type: 'button', class: 'chip-button', 'aria-pressed': 'false' },
+                skill, el('span', { class: 'count' }, hiddenText('('), String(found.total), hiddenText(')')));
+            button.addEventListener('click', () => {
+                if (active && active.button === button) close();
+                else open(skill, button, found);
+            });
+            fill(chip, button);
+            chip.classList.add('has-button');
+        }
+        const body = document.querySelector('#skills .section-body');
+        if (body) body.append(status);
+    }
+
+    // ---------- Name and section links in the header ----------
+
+    // The name is shown once at a time: large in the intro, or small in the
+    // header after the intro's name has scrolled up behind it. The section
+    // links work the same way: as buttons under the intro, then in the header
+    // (on small screens, behind the Menu button) once those buttons have
+    // scrolled up behind it. Until then the header's copies stay out of sight;
+    // buttons still further down the window, on a short screen, count as not
+    // yet reached. On a project or post page the intro is not shown, so the
+    // header keeps both.
+    function setupBrand() {
+        const root = document.documentElement;
+        const name = byId('hero-name');
+        const tabs = byId('hero-tabs');
+        const header = document.querySelector('.site-header');
+        if (!name || !tabs || !header || !('IntersectionObserver' in window)) {
+            root.classList.remove('name-in-view', 'tabs-in-view');
+            return;
+        }
+        // The header is 4.25rem tall plus its 1px rule (assets/site.css). Worked
+        // out from the font size rather than measured, so the page is not laid
+        // out early just to read it.
+        const headerHeight = Math.round(parseFloat(getComputedStyle(root).fontSize) * 4.25) + 1;
+        const observer = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                const past = !entry.isIntersecting && entry.boundingClientRect.top < headerHeight;
+                root.classList.toggle(entry.target === name ? 'name-in-view' : 'tabs-in-view', !past);
+            }
+        }, { rootMargin: `-${headerHeight}px 0px 0px 0px` });
+        observer.observe(name);
+        observer.observe(tabs);
+    }
+
+    // The intro's section buttons are all as wide as the widest label, and
+    // wrap into even rows (three and two rather than four and one). On phones
+    // the stylesheet sets them two to a row instead. Measured again when the
+    // window, the fonts or the dyslexia-friendly font change.
+    function setupHeroTabs() {
+        const tabs = byId('hero-tabs');
+        if (!tabs) return;
+        const phone = window.matchMedia('(max-width: 30rem)');
+        let frame = 0;
+        const fit = () => {
+            frame = 0;
+            tabs.style.removeProperty('--tab-w');
+            tabs.style.removeProperty('max-width');
+            const buttons = [...tabs.querySelectorAll(':scope > li:not([hidden]) > .btn')];
+            if (phone.matches || !buttons.length || tabs.closest('[hidden]')) return;
+            tabs.style.setProperty('--tab-w', '0px');
+            const widest = Math.ceil(Math.max(...buttons.map(button => button.getBoundingClientRect().width)));
+            const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0;
+            const room = tabs.parentElement.getBoundingClientRect().width;
+            const perLine = Math.max(1, Math.min(buttons.length, Math.floor((room + gap) / (widest + gap))));
+            const even = Math.ceil(buttons.length / Math.ceil(buttons.length / perLine));
+            tabs.style.setProperty('--tab-w', `${widest}px`);
+            tabs.style.maxWidth = `${even * widest + (even - 1) * gap + 1}px`;
+        };
+        const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+        fit();
+        window.addEventListener('resize', schedule);
+        window.addEventListener('hashchange', schedule);   // back from a project, the intro is laid out again
+        if (document.fonts) {
+            if (document.fonts.ready) document.fonts.ready.then(schedule);
+            document.fonts.addEventListener('loadingdone', schedule);
+        }
+        new MutationObserver(schedule).observe(document.documentElement, { attributes: true, attributeFilter: ['data-font'] });
+    }
+
+    // ---------- Sideways rows (Experience and Projects) ----------
+
+    // Each row scrolls sideways on its own (assets/site.css). The two arrow
+    // buttons above it move by as many whole cards as fit, and grey out at
+    // either end; they only show when the row is wider than the space.
+    function setupRows() {
+        const lessMotion = Boolean(window.matchMedia) && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const docks = [];
+
+        // Each pair of arrow buttons names the row it moves (aria-controls).
+        document.querySelectorAll('.hscroll-steps').forEach(steps => {
+            const buttons = [...steps.querySelectorAll('[data-step]')];
+            const view = buttons.length ? byId(buttons[0].getAttribute('aria-controls')) : null;
+            if (!view) return;
+
+            // The arrows stay within reach while the row is being read: once
+            // they have scrolled up out of sight, a copy waits at the top of the
+            // window, under the header, named after the row (.row-dock in
+            // assets/site.css). The copy is for pointers and touch only; the
+            // keyboard has the arrows themselves and the row's arrow keys.
+            const copies = buttons.map(button => {
+                const copy = el('button', { type: 'button', class: 'hscroll-step', tabindex: '-1', 'data-step': button.dataset.step });
+                const glyph = button.querySelector('svg');
+                if (glyph) copy.append(glyph.cloneNode(true));
+                copy.addEventListener('click', () => button.click());
+                return copy;
+            });
+            const dock = el('div', { class: 'row-dock', 'aria-hidden': 'true' },
+                el('div', { class: 'row-dock-inner' },
+                    view.dataset.label ? el('span', { class: 'row-dock-label' }, view.dataset.label) : null,
+                    ...copies));
+            view.before(dock);
+            docks.push({ dock, steps, view });
+
+            // Moves by as many whole cards as fit between the row's side insets
+            // (its snap padding, which is the same on both sides).
+            function cardStep() {
+                const track = view.firstElementChild;
+                const card = track && [...track.children].find(child => !child.hidden);
+                if (!card) return view.clientWidth;
+                const gap = parseFloat(getComputedStyle(track).columnGap) || 0;
+                const style = getComputedStyle(view);
+                const inset = side => parseFloat(style[`scrollPadding${side}`]) || parseFloat(style[`padding${side}`]) || 0;
+                const room = view.clientWidth - inset('Left') - inset('Right');
+                const width = card.getBoundingClientRect().width + gap;
+                return Math.max(1, Math.floor((room + gap) / width)) * width;
+            }
+
+            function update() {
+                // While a project page is open the row is hidden and has no width;
+                // leave the arrows as they were so nothing shifts on the way back.
+                if (!view.clientWidth) return;
+                const max = view.scrollWidth - view.clientWidth;
+                steps.hidden = max <= 1;
+                // Lets the stylesheet fade a side only while there is more of the row that way.
+                view.toggleAttribute('data-more-before', view.scrollLeft > 1);
+                view.toggleAttribute('data-more-after', view.scrollLeft < max - 1);
+                buttons.forEach((button, index) => {
+                    const atEnd = Number(button.dataset.step) < 0 ? view.scrollLeft <= 1 : view.scrollLeft >= max - 1;
+                    button.setAttribute('aria-disabled', atEnd ? 'true' : 'false');
+                    copies[index].setAttribute('aria-disabled', atEnd ? 'true' : 'false');
+                });
+            }
+
+            for (const button of buttons) {
+                button.addEventListener('click', () => {
+                    if (button.getAttribute('aria-disabled') === 'true') return;
+                    const left = Number(button.dataset.step) * cardStep();
+                    try {
+                        view.scrollBy({ left, behavior: lessMotion ? 'auto' : 'smooth' });
+                    } catch (error) {
+                        view.scrollLeft += left;
+                    }
+                });
+            }
+
+            // A card reached with Tab comes fully into view, lined up at the
+            // start of the row (a snap point). Left to themselves, browsers
+            // scroll a focused card only just into view and the row's snapping
+            // can then pull it partly out again.
+            view.addEventListener('focusin', event => {
+                const track = view.firstElementChild;
+                const card = track && [...track.children].find(child => child.contains(event.target));
+                if (!card) return;
+                const box = card.getBoundingClientRect(), port = view.getBoundingClientRect();
+                const style = getComputedStyle(view);
+                const left = port.left + (parseFloat(style.scrollPaddingLeft) || 0);
+                const right = port.right - (parseFloat(style.scrollPaddingRight) || 0);
+                if (box.left >= left - 1 && box.right <= right + 1) return;
+                try {
+                    card.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth', block: 'nearest', inline: 'start' });
+                } catch (error) {
+                    view.scrollLeft += box.left - left;
+                }
+            });
+
+            let frame = 0;
+            view.addEventListener('scroll', () => {
+                cancelAnimationFrame(frame);
+                frame = requestAnimationFrame(update);
+            }, { passive: true });
+            // The observer also runs once the row is first laid out, so the
+            // arrows are set before the first paint without forcing a layout
+            // while the page is still being built.
+            if ('ResizeObserver' in window) {
+                new ResizeObserver(update).observe(view);
+            } else {
+                window.addEventListener('resize', update);
+                update();
+            }
+        });
+
+        // Shows the copy for the row being read, if its own arrows are out of
+        // sight: at most one at a time.
+        const header = document.querySelector('.site-header');
+        let frame = 0;
+        function placeDocks() {
+            frame = 0;
+            const top = header ? header.getBoundingClientRect().bottom : 0;
+            let shown = false;
+            for (const { dock, steps, view } of docks) {
+                const row = view.getBoundingClientRect();
+                const usable = !steps.hidden && row.width > 0 && !view.closest('[hidden]');
+                const arrowsGone = steps.getBoundingClientRect().bottom < top + 4;
+                const reading = row.top < top + 24 && row.bottom > top + 160;
+                const show = usable && arrowsGone && reading && !shown;
+                if (show) shown = true;
+                dock.classList.toggle('is-shown', show);
+            }
+        }
+        const schedule = () => {
+            if (!frame) frame = requestAnimationFrame(placeDocks);
+        };
+        window.addEventListener('scroll', schedule, { passive: true });
+        window.addEventListener('resize', schedule);
+        window.addEventListener('hashchange', schedule);
+        document.addEventListener('click', schedule);   // a filter or the internships button can change a row
+        schedule();
+    }
+
+    // ---------- Internships: a collapsible track ----------
+
+    // The internships track starts collapsed: its heading becomes a button
+    // that shows or hides the row and its arrows. Without JavaScript it simply
+    // stays open. A link to anything inside it (a role link in the skill
+    // results, or a shared address) opens it first, so the page can scroll
+    // there; this listener is added before the router's for that reason.
+    function setupInternships() {
+        const track = document.querySelector('.track-internships');
+        const title = byId('internships-title');
+        const row = byId('internships-row');
+        if (!track || !title || !row) return;
+        const bar = document.querySelector('.internships-bar');   // the internships' arrows, on the title's line
+        const end = track.querySelector('.track-end');               // the line closing the open drawer
+        const workArrow = document.querySelector('.hscroll-step[aria-controls="experience-row"]');
+        const workSteps = workArrow ? workArrow.closest('.hscroll-steps') : null;
+        const workBar = workSteps ? workSteps.parentElement : null;
+        const count = row.querySelectorAll('.role').length;
+
+        // A dropdown button: the number first ("2 Internships"), then a
+        // chevron in its own segment.
+        const button = el('button', { type: 'button', class: 'track-toggle', 'aria-expanded': 'false', 'aria-controls': 'internships-row' },
+            el('span', { class: 'track-toggle-count' }, String(count)),
+            el('span', { class: 'track-toggle-label' }, ' ', title.textContent.trim()),
+            el('span', { class: 'track-toggle-icon' }, icon('down')));
+        fill(title, button);
+
+        // Each row's arrows sit right above it: open, the title's line carries
+        // the internships' arrows and the line closing the drawer carries the
+        // work roles'; closed, the work roles' come back up to the title's line.
+        function setOpen(open) {
+            button.setAttribute('aria-expanded', open ? 'true' : 'false');
+            row.hidden = !open;
+            if (bar) bar.hidden = !open;
+            if (end) end.hidden = !open;
+            if (workSteps && end && workBar) (open ? end : workBar).append(workSteps);
+            track.classList.toggle('is-collapsed', !open);
+        }
+        button.addEventListener('click', () => setOpen(button.getAttribute('aria-expanded') !== 'true'));
+
+        // Opens the track if the address points inside it; returns the target
+        // if the track had to be opened for it.
+        function openFor(hash) {
+            let id = (hash || '').slice(1);
+            try {
+                id = decodeURIComponent(id);
+            } catch (error) {
+                id = '';
+            }
+            const target = id ? byId(id) : null;
+            if (!target || !row.contains(target) || !row.hidden) return null;
+            setOpen(true);
+            return target;
+        }
+        // A click on a link opens the track before the browser jumps to the
+        // link's target, so the jump lands on it.
+        document.addEventListener('click', event => {
+            const link = event.target.closest && event.target.closest('a[href^="#"]');
+            if (link) openFor(link.getAttribute('href'));
+        }, true);
+        // Back, Forward or a typed address: the browser has already tried to
+        // jump while the target was hidden, so go there once it is shown.
+        window.addEventListener('hashchange', () => {
+            const target = openFor(location.hash);
+            if (target) scrollToSection(target);
+        });
+        setOpen(false);
+        openFor(location.hash);
+    }
+
+    // ---------- Header links follow the reading position ----------
+
+    // On the main page, the header link for the section being read is marked
+    // current (aria-current="location"), which the stylesheet makes glow. The
+    // section being read is the one crossing a line a quarter of the way down
+    // the window, below the header; at the very bottom of the page it is the
+    // last section. A project or post page marks its own section instead.
+    function setupSectionNav() {
+        const header = document.querySelector('.site-header');
+        const entries = [...document.querySelectorAll('#nav-list a[href^="#"]')]
+            .map(link => ({ link, section: byId(link.getAttribute('href').slice(1)) }))
+            .filter(entry => entry.section);
+        if (!homeView || !entries.length) return;
+
+        let frame = 0;
+        function update() {
+            frame = 0;
+            if (homeView.hidden) return;
+            const line = (header ? header.getBoundingClientRect().bottom : 0) + window.innerHeight * 0.25;
+            const shown = entries.filter(({ section }) => !section.hidden);
+            let current = shown.find(({ section }) => {
+                const box = section.getBoundingClientRect();
+                return box.top <= line && box.bottom > line;
+            });
+            const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+            if (atBottom && shown.length && window.scrollY > 0) current = shown[shown.length - 1];
+            for (const { link } of entries) {
+                if (current && link === current.link) link.setAttribute('aria-current', 'location');
+                else if (link.getAttribute('aria-current') === 'location') link.removeAttribute('aria-current');
+            }
+        }
+        const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+        window.addEventListener('scroll', schedule, { passive: true });
+        window.addEventListener('resize', schedule);
+        window.addEventListener('hashchange', schedule);   // runs after the page has switched views
+        schedule();
+    }
+
+    // ---------- Skip link ----------
+
+    // Moves focus to the content without changing the address (which would
+    // otherwise close an open project). The content area is only focusable for
+    // that moment, so ordinary clicks inside it do not steal focus.
+    function setupSkipLink() {
+        const link = document.querySelector('.skip-link');
+        const main = byId('main');
+        if (!link || !main) return;
+        link.addEventListener('click', event => {
+            event.preventDefault();
+            main.setAttribute('tabindex', '-1');
+            main.focus();
+            main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+        });
+    }
+
+    // ---------- Contact form ----------
+
+    // There is no server behind this site, so the form hands the message to
+    // the visitor's own email app. It never claims a message was sent.
+    function setupContactForm() {
+        const form = byId('contact-form');
+        const status = byId('contact-status');
+        if (!form || !status) return;
+        const address = (form.getAttribute('action') || '').replace(/^mailto:/i, '');
+        if (!address) return;
+
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            const nameField = form.elements.name;
+            const messageField = form.elements.message;
+            const name = nameField.value.trim();
+            const message = messageField.value.trim();
+            if (!name || !message) {
+                status.textContent = 'Add your name and a message first.';
+                (name ? messageField : nameField).focus();
+                return;
+            }
+            const subject = encodeURIComponent(`Portfolio message from ${name}`);
+            const body = encodeURIComponent(`${message}\n\n${name}`);
+            const url = `mailto:${address}?subject=${subject}&body=${body}`;
+            // Very long addresses are dropped by some email apps and browsers.
+            if (url.length > 1900) {
+                status.textContent = `This message is too long to hand to an email app. Copy it and send it to ${address} instead.`;
+                return;
+            }
+            window.location.href = url;
+            // Some browsers block that hand-off, so the same draft is also offered as a link.
+            fill(status,
+                'A draft should now be open in your email app. If nothing opened, ',
+                el('a', { href: url }, 'open the draft'),
+                ` or write to ${address} directly.`);
+        });
+    }
+
+    // ---------- Footer ----------
+
+    function setupFooter() {
+        const year = byId('footer-year');
+        if (year) year.textContent = String(new Date().getFullYear());
+    }
+
+    // ---------- Pictures follow the theme ----------
+
+    // Diagrams, charts and app screens drawn on white are shown inverted in
+    // dark mode (see img.is-light-art in site.css), so they sit in the page
+    // instead of glaring out of it; light mode shows them as they are.
+    // Photos, game screenshots and pictures that are already dark are left
+    // alone. Which is which is measured from the picture itself: drawn small
+    // onto a canvas, a picture counts as light art when at least 60% of it
+    // is light (measured on the case-study pictures: diagrams and screens
+    // come out at 0.63 to 1, photos and dark screens at 0.58 or less).
+    const LIGHT_ART = 0.6;
+    const lightArt = new Map();   // picture address -> true / false
+
+    function measureLightArt(image) {
+        const key = image.currentSrc || image.src;
+        if (lightArt.has(key)) return lightArt.get(key);
+        let light = false;
+        try {
+            const size = 48;
+            const canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            context.drawImage(image, 0, 0, size, size);
+            const data = context.getImageData(0, 0, size, size).data;
+            let count = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                if ((data[i] + data[i + 1] + data[i + 2]) / 3 > 200) count += 1;
+            }
+            light = count / (size * size) >= LIGHT_ART;
+        } catch (error) {
+            light = false;   // a picture that can't be read is shown as it is
+        }
+        lightArt.set(key, light);
+        return light;
+    }
+
+    function markLightArt(root) {
+        for (const image of root.querySelectorAll('img')) {
+            const mark = () => image.classList.toggle('is-light-art', measureLightArt(image));
+            if (image.complete && image.naturalWidth) mark();
+            else image.addEventListener('load', mark, { once: true });
+        }
+    }
+
+    // ---------- Projects and posts read like blog posts ----------
+    //
+    // The text runs in one centred reading column, with the pictures between
+    // the paragraphs. Each picture and the italic line under it become a
+    // figure and its caption. Landscape pictures with pixels to spare, strips
+    // of screens and wide tables run wider than the text (.is-wide); other
+    // pictures keep to the text's width. Pictures that follow one another sit
+    // side by side in a row, all the same height. A long article gets a list
+    // of its sections in the margin on wide screens, marking the one being
+    // read, and a thin line under the header shows how far through it the
+    // reader is.
+    const WIDE_RATIO = 1;        // a landscape or square picture...
+    const WIDE_PIXELS = 900;     // ...with at least this many pixels across
+    const STRIP_RATIO = 2.2;     // a strip of screens side by side
+    const CONTENTS_FROM = 3;     // sections needed for a contents list
+
+    function isPicture(node) {
+        return node.matches('p') && node.querySelector(':scope > img, :scope > a > img') !== null && node.textContent.trim() === '';
+    }
+
+    function isCaption(node) {
+        return node.matches('p') && node.children.length === 1 && node.firstElementChild.matches('em')
+            && node.textContent.trim() === node.firstElementChild.textContent.trim();
+    }
+
+    // Width over height, from the size written into the page (so it is known
+    // before the picture has loaded).
+    function aspectOf(image) {
+        const w = Number(image.getAttribute('width')) || image.naturalWidth;
+        const h = Number(image.getAttribute('height')) || image.naturalHeight;
+        return w && h ? w / h : 1.5;
+    }
+
+    // A picture (a paragraph holding one image) and its caption, as a figure.
+    // The originals are left where they are, for the caller to remove.
+    function makeFigure(picture, caption) {
+        const image = picture.querySelector('img');
+        const figure = el('figure', { class: 'post-figure' }, image);
+        const aspect = aspectOf(image);
+        const pixels = Number(image.getAttribute('width')) || image.naturalWidth || 0;
+        // Its shape and size, so its space is kept before it loads.
+        figure.style.setProperty('--a', aspect.toFixed(4));
+        if (pixels) figure.style.setProperty('--w', String(pixels));
+        if (aspect > STRIP_RATIO) figure.classList.add('is-strip');
+        if (aspect > STRIP_RATIO || (aspect >= WIDE_RATIO && pixels >= WIDE_PIXELS)) figure.classList.add('is-wide');
+        if (caption) {
+            // The caption's words without the italic wrapper: the whole caption
+            // is set in italics.
+            const words = caption.firstElementChild && caption.firstElementChild.matches('em') ? caption.firstElementChild : caption;
+            figure.append(el('figcaption', null, ...words.childNodes));
+        }
+        return figure;
+    }
+
+    function arrangeArticle(body) {
+        const nodes = [...body.children];
+        for (let i = 0; i < nodes.length; i += 1) {
+            if (!isPicture(nodes[i])) continue;
+            // The run of pictures starting here, each with its caption.
+            const run = [];
+            let j = i;
+            while (j < nodes.length && isPicture(nodes[j])) {
+                const caption = nodes[j + 1] && isCaption(nodes[j + 1]) ? nodes[j + 1] : null;
+                run.push([nodes[j], caption]);
+                j += caption ? 2 : 1;
+            }
+            const anchor = nodes[i];
+            // Strips stand alone; the pictures between them sit in rows.
+            let row = [];
+            const placeRow = () => {
+                if (row.length === 1) anchor.before(row[0]);
+                if (row.length > 1) {
+                    const sum = row.reduce((total, figure) => total + Number(figure.style.getPropertyValue('--a')), 0);
+                    const box = el('div', { class: 'post-row is-wide' }, ...row);
+                    box.style.setProperty('--n', String(row.length));
+                    box.style.setProperty('--sum', sum.toFixed(3));
+                    for (const figure of row) figure.classList.remove('is-wide');
+                    anchor.before(box);
+                }
+                row = [];
+            };
+            for (const [picture, caption] of run) {
+                const figure = makeFigure(picture, caption);
+                if (figure.classList.contains('is-strip')) {
+                    placeRow();
+                    anchor.before(figure);
+                } else {
+                    row.push(figure);
+                }
+            }
+            placeRow();
+            for (const [picture, caption] of run) {
+                picture.remove();
+                if (caption) caption.remove();
+            }
+            i = j - 1;
+        }
+        // Tables of four columns or more run wide.
+        for (const table of body.querySelectorAll(':scope > .table-scroll, :scope > table')) {
+            const head = table.querySelector('tr');
+            if (head && head.children.length >= 4) table.classList.add('is-wide');
+        }
+    }
+
+    // The article's sections, listed in the margin (wide screens only; the
+    // stylesheet decides). Each heading gets an id for its link; the links
+    // scroll the page themselves, since the address names the project.
+    function buildContents(body) {
+        fill(detail.tocList);
+        const headings = [...body.querySelectorAll(':scope > h2')];
+        detail.toc.hidden = headings.length < CONTENTS_FROM;
+        if (detail.toc.hidden) return;
+        const used = new Set();
+        for (const heading of headings) {
+            const base = `section-${heading.textContent.trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9\s-]/g, '').trim().replace(/[\s-]+/g, '-') || 'part'}`;
+            let id = base;
+            for (let n = 2; used.has(id) || document.getElementById(id); n += 1) id = `${base}-${n}`;
+            used.add(id);
+            heading.id = id;
+            heading.tabIndex = -1;
+            detail.tocList.append(el('li', null, el('a', { href: `#${id}`, 'data-target': id }, heading.textContent.trim())));
+        }
+    }
+
+    // How far through the article the reader is, and which section they are in.
+    let articleFrame = 0;
+    function updateArticle() {
+        articleFrame = 0;
+        const view = byId('detail-view');
+        const progress = byId('read-progress');
+        if (!view || view.hidden) {
+            if (progress) progress.hidden = true;
+            return;
+        }
+        if (progress) {
+            // Shown only when the article runs well past the window.
+            const end = detail.body.getBoundingClientRect().bottom + window.scrollY - window.innerHeight;
+            progress.hidden = end <= window.innerHeight * 0.25;
+            if (end > 0) progress.style.setProperty('--read', Math.min(1, Math.max(0, window.scrollY / end)).toFixed(4));
+        }
+        if (!detail.toc.hidden) {
+            const line = window.innerHeight * 0.3;
+            let current = null;
+            for (const link of detail.tocList.querySelectorAll('a')) {
+                const heading = byId(link.dataset.target);
+                if (heading && heading.getBoundingClientRect().top <= line) current = link;
+            }
+            for (const link of detail.tocList.querySelectorAll('a')) {
+                if (link === current) link.setAttribute('aria-current', 'location');
+                else link.removeAttribute('aria-current');
+            }
+        }
+    }
+
+    function scheduleArticle() {
+        if (!articleFrame) articleFrame = requestAnimationFrame(updateArticle);
+    }
+
+    function setupArticle() {
+        window.addEventListener('scroll', scheduleArticle, { passive: true });
+        window.addEventListener('resize', scheduleArticle);
+        window.addEventListener('hashchange', scheduleArticle);
+        detail.toc.addEventListener('click', event => {
+            const link = event.target.closest('a[data-target]');
+            if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            const heading = byId(link.dataset.target);
+            if (!heading) return;
+            event.preventDefault();
+            const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            heading.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+            heading.focus({ preventScroll: true });
+        });
+    }
+
+
+    // ---------- Start ----------
+
+    start('the display choices', setupPrefs);
+    start('the header name', setupBrand);
+    start('the menu', setupMenu);
+    start('the skip link', setupSkipLink);
+    start('the contact form', setupContactForm);
+    start('the footer', setupFooter);
+    start('the project list', setupProjects);
+    start('the blog list', setupPosts);
+    start('the section buttons', setupHeroTabs);
+    start('the article view', setupArticle);   // after the blog list, which may add a button
+    start('the sideways rows', setupRows);
+    start('the skills', setupSkills);
+    start('the internships track', setupInternships);   // before routing, so links into it can open it first
+    start('page navigation', setupRouting);
+    start('the section links in the header', setupSectionNav);
+    setupLikes();
+})();
