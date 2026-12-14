@@ -81,9 +81,11 @@
     --tile-r: 16px;
 
     /* DM Sans reads larger than Crimson Text at the same size, so the
-       reading sizes come down a step: 16, 17.4, 19 (from 18, 20, 22). */
-    --text-read: clamp(1rem, 0.96rem + 0.17vw, 1.1875rem);
-    --text-lede: clamp(1.1875rem, 1.05rem + 0.45vw, 1.625rem);
+       reading sizes come down a step: 17 and 21 (from 18 and 22.4). Fixed in
+       rem, like every size in site.css, so browser zoom enlarges them at
+       every window size (WCAG 1.4.4). */
+    --text-read: 1.0625rem;
+    --text-lede: 1.3125rem;
 }
 
 :root[data-theme='dark'] {
@@ -482,9 +484,8 @@ h4,
 
 /* ---------- Experience ---------- */
 
-/* On laptops Experience is sized to fit the window (site.css). DM Sans sets
-   larger than the old faces, so its type comes down a tenth to keep the
-   tallest role on screen, with room to spare, from 1280x720 up. */
+/* On laptops Experience's type comes from the reading size (site.css). DM
+   Sans sets larger than the old faces, so it comes down a tenth there. */
 @media (min-width: 56.0625rem) {
     #experience {
         --exp-f: calc(var(--f) * 0.9);
@@ -742,6 +743,11 @@ h4,
     border-top: 0;
     border-radius: var(--card-r);
     background: var(--wash);
+}
+
+/* The message under an empty field, in the weight DM Sans is loaded in. */
+.field-error {
+    font-weight: 500;
 }
 
 /* Field edges in the field grey: 4.1:1 or more against the card, so the
