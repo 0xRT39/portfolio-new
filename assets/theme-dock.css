@@ -66,7 +66,8 @@
     --ink: #111111;
     --graphite: #555555;
     --rule: #e3e3e3;
-    --rule-strong: #c9c9c9;        /* the timeline and its branches */
+    --rule-strong: #888888;        /* lines that carry meaning: the timeline, its branches, the
+                                      skills panel's edge; 3.4:1 on paper, 3.1:1 on wash */
     --field: #737373;
     --name-dim: #8a8a8a;           /* the surname in the intro: large text, 3.3:1 */
     --header-bg: rgba(250, 250, 250, 0.94);
@@ -93,7 +94,7 @@
     --ink: #f2f2f2;
     --graphite: #a8a8a8;
     --rule: #262626;
-    --rule-strong: #3d3d3d;
+    --rule-strong: #666666;        /* 3.45:1 on paper, 3.1:1 on wash */
     --field: #7d7d7d;
     --name-dim: #6f6f6f;
     --header-bg: rgba(10, 10, 10, 0.94);
@@ -661,11 +662,12 @@ h4,
     border-radius: var(--pill);
 }
 
-/* The results panel: a rounded card with a soft shadow; its point under the
-   pressed skill in the card's own edge colour. */
+/* The results panel: a rounded card with a soft shadow; its edge and its
+   point under the pressed skill are in the timeline's grey, so the point
+   stands out at 3:1. */
 .skill-results,
 .skill-results-ghost {
-    border-color: var(--rule);
+    border-color: var(--rule-strong);
     border-radius: var(--card-r);
     background: var(--paper);
     box-shadow: var(--float-shadow);
@@ -673,8 +675,8 @@ h4,
 
 .skill-results::before,
 .skill-results-ghost::before {
-    border-top-color: var(--rule);
-    border-left-color: var(--rule);
+    border-top-color: var(--rule-strong);
+    border-left-color: var(--rule-strong);
     border-top-left-radius: 3px;
 }
 
@@ -742,9 +744,11 @@ h4,
     background: var(--wash);
 }
 
+/* Field edges in the field grey: 4.1:1 or more against the card, so the
+   boxes can be found (WCAG 1.4.11). */
 .field input,
 .field textarea {
-    border: 1px solid var(--rule);
+    border: 1px solid var(--field);
     border-radius: var(--tile-r);
     background: var(--paper);
 }
