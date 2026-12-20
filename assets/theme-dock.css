@@ -308,36 +308,32 @@ h4,
     border-radius: 50%;
 }
 
-/* The rows' arrows: a rounded bar each side, filling the side padding, in
-   the wash like the other buttons. Hovered they darken a step, pressed
-   they fill with ink. With nowhere to go they fade away (site.css); a
-   focused one stays, its arrow dimmed. */
+/* The rows' sides: the same click areas, the chevron drawn round at its
+   ends and point in this page's softer line. Hovered, the strip becomes a
+   capsule in the wash; pressed, it darkens a step. */
 .hscroll-step {
-    border: 0;
     border-radius: var(--pill);
-    background: var(--wash);
-    box-shadow: none;
-    transition: background-color 0.18s ease, color 0.18s ease, opacity 0.2s ease;
+    transition: background-color 0.18s ease, color 0.18s ease;
 }
 
-.hscroll-step:hover {
-    box-shadow: none;
+.hscroll-step .icon {
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+@media (hover: hover) {
+    .hscroll-step:hover:not([aria-disabled='true']) {
+        background: var(--wash);
+    }
+}
+
+.hscroll-step:active:not([aria-disabled='true']) {
     background: var(--wash-2);
 }
 
 .hscroll-step:focus-visible {
     border-radius: var(--pill);
-}
-
-.hscroll-step:active:not([aria-disabled='true']) {
-    background: var(--ink);
-    color: var(--paper);
-}
-
-.hscroll-step[aria-disabled='true'] {
-    border: 0;
-    background: var(--wash);
-    color: var(--field);
 }
 
 .nav-toggle {
