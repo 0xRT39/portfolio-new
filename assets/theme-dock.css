@@ -610,10 +610,6 @@ h4,
     border-left: 0;
 }
 
-.track-end-rule {
-    border-top-color: var(--rule);
-}
-
 .hscroll-view:focus-visible {
     border-radius: var(--tile-r);
 }
