@@ -479,8 +479,9 @@ h4,
     border-radius: var(--pill);
 }
 
-/* The sort: a pill holding the three orders, each an icon and a word. The
-   chosen one sits on it as a paper pill edged in ink. */
+/* The sort: a pill holding the two toggles, by date and by title, each an
+   icon and a word. The one in use sits on it as a paper pill edged in ink;
+   pressing it again flips it to its other order. */
 .sort-options {
     gap: 0.125rem;
     padding: 0.25rem;
@@ -509,6 +510,12 @@ h4,
     background: var(--paper);
     color: var(--ink);
     box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+@media (hover: hover) {
+    .sort-option[aria-pressed='true']:hover {
+        background: var(--wash-2);
+    }
 }
 
 .sort-option:focus-visible {
