@@ -518,6 +518,12 @@ h4,
     border-radius: var(--pill);
 }
 
+/* The sort icons in this page's softer line: round ends and corners. */
+.sort-option .icon {
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 /* Lists of posts. */
 .entries {
     border-top: 0;
