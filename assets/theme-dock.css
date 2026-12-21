@@ -308,12 +308,12 @@ h4,
     border-radius: 50%;
 }
 
-/* The rows' sides: the same click areas, the chevron drawn round at its
-   ends and point in this page's softer line. Hovered, the strip becomes a
-   capsule in the wash; pressed, it darkens a step. */
+/* The rows' sides: the same bare click areas, the chevron drawn round at
+   its ends and point in this page's softer line, a little heavier under the
+   pointer. (The pill radius only shapes the keyboard focus ring.) */
 .hscroll-step {
     border-radius: var(--pill);
-    transition: background-color 0.18s ease, color 0.18s ease;
+    transition: color 0.18s ease;
 }
 
 .hscroll-step .icon {
@@ -323,13 +323,13 @@ h4,
 }
 
 @media (hover: hover) {
-    .hscroll-step:hover:not([aria-disabled='true']) {
-        background: var(--wash);
+    .hscroll-step:hover:not([aria-disabled='true']) > .icon {
+        stroke-width: 2.5;
     }
 }
 
-.hscroll-step:active:not([aria-disabled='true']) {
-    background: var(--wash-2);
+.hscroll-step:active:not([aria-disabled='true']) > .icon {
+    stroke-width: 2.5;
 }
 
 .hscroll-step:focus-visible {
