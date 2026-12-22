@@ -100,6 +100,7 @@
     --ink: #f2f2f2;
     --graphite: #a8a8a8;
     --rule: #262626;
+    --rule-flip: #e8e8e8;
     --rule-strong: #666666;        /* 3.45:1 on paper, 3.1:1 on wash */
     --field: #7d7d7d;
     --name-dim: #6f6f6f;
@@ -159,7 +160,8 @@ h4 {
    500, the same weight as every other title. */
 h4,
 .result-title,
-.pager-title {
+.pager-title,
+.shot-notes strong:first-child {
     font-weight: 500;
 }
 
@@ -863,6 +865,13 @@ h4,
     border-radius: var(--tile-r);
 }
 
+/* The numbers of a picture's subtitles sit in round rings here. */
+.detail-page .post-figure ol.shot-notes > li::before {
+    border-radius: 50%;
+    font-family: var(--sans);
+    font-weight: 500;
+}
+
 .pager a {
     border: 0;
     border-radius: var(--card-r);
@@ -879,9 +888,14 @@ h4,
     border-radius: var(--card-r);
 }
 
-/* Code in a case study. */
+/* Code in a case study. A block of code keeps a fixed-width typeface, so its
+   columns line up. */
 .prose pre {
     border-radius: var(--tile-r);
+}
+
+:root:not([data-font='dyslexic']) .prose pre code {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
 /* ---------- Reduced motion ---------- */
@@ -920,6 +934,7 @@ h4,
         --ink: #ffffff;
         --graphite: #dcdcdc;
         --rule: #8a8a8a;
+        --rule-flip: #737373;
         --rule-strong: #b0b0b0;
         --field: #ffffff;
         --name-dim: #b0b0b0;
@@ -930,6 +945,21 @@ h4,
 /* ---------- Print: paper stays plain ---------- */
 
 @media print {
+    /* Paper is always printed light, whatever the screen theme. This file's
+       dark colours come after site.css's print colours, so those are set
+       again here. */
+    :root[data-theme] {
+        --paper: #ffffff;
+        --wash: #f6f6f6;
+        --wash-2: #f0f0f0;
+        --ink: #000000;
+        --graphite: #4d4d4d;
+        --rule: #e0e0e0;
+        --rule-strong: #767676;
+        --field: #767676;
+        --name-dim: #767676;
+    }
+
     .track-internships::before,
     .track-toggle {
         font-weight: 500;
