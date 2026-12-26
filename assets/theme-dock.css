@@ -310,17 +310,33 @@ h4,
     border-radius: 50%;
 }
 
-/* The rows' sides: the same bare click areas and the same chevrons, drawn
-   round at their ends and point. (The pill radius only shapes the keyboard
-   focus ring.) */
+/* The rows' sides: the same bare click areas and the same chevrons, with
+   round ends. (The pill radius only shapes the keyboard focus ring.) */
 .hscroll-step {
     border-radius: var(--pill);
     transition: color 0.18s ease;
 }
 
-.hscroll-step .icon {
-    stroke-linecap: round;
-    stroke-linejoin: round;
+/* The line stops a little short of the top and the bottom, and a dot with the
+   same soft edge rounds off each end. */
+.chevron {
+    --in: 4px;
+    --end: calc(50% + (var(--in) / 5 - var(--tall) / 20) * var(--way));
+    --dot:
+        #000 calc(var(--half) - var(--soft)),
+        rgb(0 0 0 / var(--edge-3)) calc(var(--half) - var(--soft) / 2),
+        rgb(0 0 0 / var(--edge-2)) var(--half),
+        rgb(0 0 0 / var(--edge-1)) calc(var(--half) + var(--soft) / 2),
+        transparent calc(var(--half) + var(--soft));
+    --round:
+        radial-gradient(circle at var(--end) var(--in), var(--dot)),
+        radial-gradient(circle at var(--end) calc(100% - var(--in)), var(--dot)),
+        linear-gradient(transparent var(--in), #000 var(--in), #000 calc(100% - var(--in)), transparent calc(100% - var(--in))),
+        var(--shape);
+    -webkit-mask: var(--round);
+    -webkit-mask-composite: source-over, source-over, source-in, source-in, source-in, source-over, source-over;
+    mask: var(--round);
+    mask-composite: add, add, intersect, intersect, intersect, add, add;
 }
 
 .hscroll-step:focus-visible {
