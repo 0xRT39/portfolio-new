@@ -310,28 +310,17 @@ h4,
     border-radius: 50%;
 }
 
-/* The rows' sides: the same bare click areas, the chevron drawn round at
-   its ends and point in this page's softer line, a little heavier under the
-   pointer. (The pill radius only shapes the keyboard focus ring.) */
+/* The rows' sides: the same bare click areas and the same chevrons, drawn
+   round at their ends and point. (The pill radius only shapes the keyboard
+   focus ring.) */
 .hscroll-step {
     border-radius: var(--pill);
     transition: color 0.18s ease;
 }
 
 .hscroll-step .icon {
-    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
-}
-
-@media (hover: hover) {
-    .hscroll-step:hover:not([aria-disabled='true']) > .icon {
-        stroke-width: 2.5;
-    }
-}
-
-.hscroll-step:active:not([aria-disabled='true']) > .icon {
-    stroke-width: 2.5;
 }
 
 .hscroll-step:focus-visible {
